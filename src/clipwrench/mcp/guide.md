@@ -41,11 +41,24 @@ People restart sentences. Keep the last complete take and cut the earlier ones. 
 ## Titles and effects
 
 - Titles: one idea, a few words, up at least a second and longer for more words. `title` is large and centered, `lower_third` names a person or thing, `corner` is a small label. Each line is its own item in `lines`. A `fade` of about a third of a second looks calm.
+- `show_captions` writes the speech in the picture, a few words at a time, with the spoken word in color. It suits shorts. For a normal wide video, offer `captions_export` instead: viewers can turn those off.
 - Hard cuts are the default. Use a `dissolve` for a change of time or place, not between sentences.
 - `blur_region` takes a box in shares of the source picture, at one source frame where you can see it well. Put the box around the whole thing, with its edges. If it shows only for a moment, find the frames where it comes and goes and give them as `first` and `last`, so that nothing else is blurred. It is followed through that clip only: if the same thing shows in other clips, blur it there too. Check it afterwards on several frames of a preview, and read the warnings: they say where it was out of the picture or lost.
 - `stabilize` helps hand-held shots and crops the edges a little. `speed` changes sound too, so keep speech at 1.
 - HDR footage becomes a normal SDR video unless the user wants HDR: then use `set_dynamic_range`. Color changes only work in SDR.
 - For a thumbnail, read what is said around the frame. A shiny part may be the one that was thrown away.
+
+## Shorts, and other edits of the same footage
+
+A project can hold several edits. `edit_create` makes another one, such as `trip/short-1`, from the footage and transcripts that are already there; the first edit stays as it is. If the user asks for several shorts, make one edit for each. Give each its own subject, and tell the user what each is about.
+
+- **Shape.** `vertical` is 1080x1920. YouTube counts a vertical or square video of up to three minutes as a Short. 20 to 45 seconds suits most; stop when the point is made.
+- **One idea.** One question, problem or result. It has to make sense to someone who never saw the long video.
+- **The first second decides.** Open on the most striking thing said or shown, not a greeting, a logo or a slow title. Put the context after it.
+- **Framing.** Only about a third of a wide picture stays visible. For every clip, look at where the subject is, then use `adjust_clip` with `zoom`: `x` is the center of the view, from 0 at the left to 1 at the right. Always keep `fill` true, or bars appear. The view does not move within a clip. If the subject does, use `split_clip` and give each part its own `x`, or choose another shot. Check with `view_contact_sheet` of the timeline.
+- **Captions.** Many people watch without sound, so use `show_captions` unless the user doesn't want them. Read `says` in `timeline_get` for misheard names and terms, and correct them with `fixes`, which only changes what is shown.
+- **Text.** Few words, and not the same ones as the captions. Titles and captions keep clear of the places that apps cover with buttons.
+- **Ending.** Stop on the result or the last strong sentence. No long outro. Hard cuts, no fade to black.
 
 ## Rules
 

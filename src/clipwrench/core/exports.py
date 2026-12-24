@@ -13,6 +13,8 @@ def left_out(t: Timeline) -> list[str]:
     found = []
     if t.titles:
         found.append(f"{len(t.titles)} titles")
+    if t.captions:
+        found.append("captions in the picture")
     clips, music = t.video, t.music
     counts = {
         "speed changes": sum(c.rate != 1 for c in clips),

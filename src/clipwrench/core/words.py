@@ -10,6 +10,7 @@ from clipwrench.core.timeline import Timeline
 TOOL_WORDS = {
     "analyze_audio": "measured the sound",
     "captions_export": "wrote captions",
+    "edit_create": "started another edit",
     "find_scenes": "looked for scene changes",
     "find_silence": "looked for pauses",
     "guide": "read the guide",

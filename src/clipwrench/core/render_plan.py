@@ -61,6 +61,7 @@ class Prepared:
 
     transforms: str = ""  # vidstab
     tracks: tuple[tuple[str, int, int, int, int], ...] = ()  # commands file, then x, y, w, h
+    captions: tuple[str, int, int] | None = None  # list of pictures, x, y
 
 
 _NOTHING = Prepared()
@@ -104,6 +105,9 @@ def _shape(clip: Clip, media: Media, fmt: Format) -> list[str]:
     h = max(int(base_h / Fraction(zoom.scale) / 2) * 2, 16)
     x = min(max(round(wide * zoom.x - w / 2), 0), wide - w) // 2 * 2
     y = min(max(round(tall * zoom.y - h / 2), 0), tall - h) // 2 * 2
+    if zoom.fill:
+        # The crop has the frame's shape, but for a pixel of rounding that must not leave a bar.
+        return [f"crop={w}:{h}:{x}:{y}", f"scale={size}:flags=lanczos"]
     return [f"crop={w}:{h}:{x}:{y}",
             f"scale={size}:force_original_aspect_ratio=decrease:flags=lanczos",
             f"pad={size}:-1:-1"]  # fmt: skip
@@ -209,6 +213,9 @@ def picture_graph(
         graph.append(f"[{label}][old]overlay=0:0:eof_action=pass:format={_OVERLAY[deep]}[mixed]")
         label, number = "mixed", number + 1
 
+    # White text in HDR is diffuse white, not the brightest white the format has.
+    dim = {None: "", "HLG": "lutrgb=r=val*0.75:g=val*0.75:b=val*0.75,",
+           "PQ": "lutrgb=r=val*0.58:g=val*0.58:b=val*0.58,"}[fmt.hdr]  # fmt: skip
     begins = timeline.starts()[index] - clip.lead
     for title in timeline.titles:
         first = title.start - title.lead - begins
@@ -218,9 +225,6 @@ def picture_graph(
             continue
         drawn = pictures[title.id]
         inputs += ["-loop", "1", "-framerate", rate, "-i", drawn.name]
-        # White text in HDR is diffuse white, not the brightest white the format has.
-        dim = {None: "", "HLG": "lutrgb=r=val*0.75:g=val*0.75:b=val*0.75,",
-               "PQ": "lutrgb=r=val*0.58:g=val*0.58:b=val*0.58,"}[fmt.hdr]  # fmt: skip
         fade = seconds(title.fade)
         fades = "" if not title.fade else (
             f"fade=t=in:st=0:d={fade:.6f}:alpha=1,"
@@ -237,6 +241,17 @@ def picture_graph(
         graph.append(f"[{label}][title{number}]overlay={drawn.x}:{drawn.y}:eof_action=pass"
                      f":format={_OVERLAY[deep]}:{window}[with{number}]")  # fmt: skip
         label, number = f"with{number}", number + 1
+
+    if prepared.captions:
+        name, x, y = prepared.captions
+        inputs += ["-f", "concat", "-safe", "0", "-i", name]  # the list is ours
+        graph.append(f"[{number}:v:0]fps=fps={rate}:start_time=0:round=near,format=rgba,{dim}"
+                     f"scale=out_color_matrix={matrix}:out_range=tv,"
+                     f"format={deep.replace('yuv', 'yuva')},"
+                     f"setpts=round(PTS+{_seconds(clip.lead / fmt.rate)}/TB)[said]")  # fmt: skip
+        graph.append(f"[{label}][said]overlay={x}:{y}:eof_action=repeat"
+                     f":format={_OVERLAY[deep]}[captioned]")  # fmt: skip
+        label = "captioned"
 
     ending: list[str] = []
     if clip.fade_in:

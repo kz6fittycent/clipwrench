@@ -78,6 +78,15 @@ class Zoom(Model):
     fill: bool = Field(default=False, description="Cut the edges off instead of adding bars")
 
 
+def filling(zoom: Zoom | None, media: Media | None, fmt: Format) -> Zoom | None:
+    """A wide clip in a tall or square video fills it, instead of floating between bars."""
+    if media is None or not all(media.size):
+        return zoom
+    if media.size[0] * fmt.height <= media.size[1] * fmt.width or fmt.width > fmt.height:
+        return zoom
+    return (zoom or Zoom(scale=1)).model_copy(update={"fill": True})
+
+
 class Color(Model):
     brightness: Annotated[float, Field(ge=-0.5, le=0.5)] = 0.0
     contrast: Annotated[float, Field(ge=0.5, le=2)] = 1.0
@@ -152,6 +161,24 @@ class Title(Model):
     tail: Frame = 0
 
 
+class Fix(Model):
+    heard: Annotated[str, Field(min_length=1, max_length=80, description="As transcribed")]
+    show: Annotated[str, Field(max_length=80, pattern=r"^[^\x00-\x1f\x7f]*$")]
+
+
+class Captions(Model):
+    """What is said, written in the picture a few words at a time."""
+
+    highlight: bool = Field(default=True, description="Color the word being said")
+    place: Literal["auto", "middle", "high"] = Field(
+        default="auto", description="auto keeps clear of the buttons in short-video apps"
+    )
+    upper: bool = Field(default=False, description="ALL CAPITALS")
+    fixes: Annotated[list[Fix], Field(max_length=100)] = Field(
+        default=[], description="Corrections of misheard words; an empty show leaves them out"
+    )
+
+
 class Marker(Model):
     frame: Frame
     label: Annotated[str, Field(min_length=1, max_length=200)]
@@ -174,6 +201,7 @@ class Timeline(Model):
     video: list[Clip] = []
     music: list[Music] = []
     titles: list[Title] = []
+    captions: Captions | None = Field(default=None, description="Speech shown in the picture")
     loudness: Annotated[float, Field(ge=-30, le=-9)] | None = Field(
         default=-15.0, description="LUFS that speech is brought to; none leaves levels alone"
     )

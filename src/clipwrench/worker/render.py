@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from clipwrench.core import encoders, render_plan, titles
+from clipwrench.core import captions, encoders, render_plan, strips, titles
 from clipwrench.core.encoders import Encoder
 from clipwrench.core.errors import UserError
 from clipwrench.core.probe import fingerprint
@@ -134,7 +134,22 @@ def _check_space(project: Project, timeline: Timeline) -> None:
         )
 
 
-def _prepare(timeline: Timeline, index: int, source: Path, ctx: _Context) -> Prepared:
+def _write_captions(timeline: Timeline, index: int, said: list[captions.Shown], ctx: _Context
+                    ) -> tuple[str, int, int] | None:  # fmt: skip
+    strip = strips.strip(timeline, index, said, ctx.begin)
+    if strip is None:
+        return None
+    for name, shown in strip.pictures.items():
+        if not (ctx.cache / name).exists():
+            part = ctx.cache / f"part-{name}"
+            part.write_bytes(strips.picture(shown, strip.band))
+            part.replace(ctx.cache / name)
+    (ctx.cache / strip.name).write_text(strip.text)
+    return strip.name, strip.band.x, strip.band.y
+
+
+def _prepare(timeline: Timeline, index: int, source: Path, said: list[captions.Shown],
+             ctx: _Context) -> Prepared:  # fmt: skip
     """Measure camera shake and follow blurred things. Both are kept for next time."""
     clip = timeline.video[index]
     shake = ""
@@ -163,7 +178,8 @@ def _prepare(timeline: Timeline, index: int, source: Path, ctx: _Context) -> Pre
                     "picture, or uncovered. Look with view_frames, and add a blur_region with "
                     "follow off, or another box, where it shows."
                 )
-    return Prepared(shake, tuple(render_plan.known_tracks(timeline, index, ctx.cache)))
+    return Prepared(shake, tuple(render_plan.known_tracks(timeline, index, ctx.cache)),
+                    _write_captions(timeline, index, said, ctx))  # fmt: skip
 
 
 def _render_with(encoder: Encoder, timeline: Timeline, sources: dict[str, Path],
@@ -255,10 +271,11 @@ def render(project: Project, revision: int, output_name: str, log: Path,
            progress: Callable[[float], None], preview: bool = False,
            span: tuple[int, int] | None = None, preset: Preset = "source",
            ) -> dict[str, Any]:  # fmt: skip
-    timeline = project.revision(revision)
+    timeline = resized(project.revision(revision), preset)
+    said = captions.on_screen(project, timeline)
+    unheard = captions.unheard(project, timeline) if timeline.captions else []
     if span:
         timeline = timeline.slice(*span)
-    timeline = resized(timeline, preset)
     if preview:
         timeline = shrunk(timeline)
     if not timeline.video:
@@ -282,7 +299,11 @@ def render(project: Project, revision: int, output_name: str, log: Path,
     pictures = {t.id: titles.draw(t, fmt.width, fmt.height) for t in timeline.titles}
     for picture in pictures.values():
         (cache / picture.name).write_bytes(picture.png)
-    prepared = [_prepare(timeline, i, sources[c.media], ctx) for i, c in enumerate(timeline.video)]
+    prepared = [
+        _prepare(timeline, i, sources[c.media], said, ctx) for i, c in enumerate(timeline.video)
+    ]
+    if unheard:
+        ctx.warnings.append(f"No captions for {', '.join(unheard[:5])}: not transcribed.")
     doubts = list(ctx.warnings)
 
     failed: dict[str, str] = {}
@@ -330,7 +351,8 @@ def render(project: Project, revision: int, output_name: str, log: Path,
         mixed.unlink(missing_ok=True)
     _finish(part, final)
     levels = {**sound, **balance}
-    remember(project, output_name, {"revision": revision, "span": list(span) if span else None,
+    remember(project, output_name, {"edit": project.id, "revision": revision, 
+                                    "span": list(span) if span else None,
                                     "preview": preview, "preset": preset,
                                     "sound": levels})  # fmt: skip
     return {

@@ -11,7 +11,7 @@ from fractions import Fraction
 from pathlib import Path
 from typing import Literal
 
-from clipwrench.core import render_plan, titles
+from clipwrench.core import captions, render_plan, strips, titles
 from clipwrench.core.errors import UserError
 from clipwrench.core.project import Project
 from clipwrench.core.timeline import Format, Media, Timeline
@@ -53,8 +53,13 @@ def composed(project: Project, timeline: Timeline, frame: int, label: str = "") 
     for name, *_ in tracks:
         if name:
             files[name] = (project.work / "cache" / name).absolute()
+    said = strips.strip(part, 0, captions.on_screen(project, timeline), frame)
+    if said:
+        files[said.name] = said.text.encode()
+        files |= {name: strips.picture(shown, said.band) for name, shown in said.pictures.items()}
+    where = (said.name, said.band.x, said.band.y) if said else None
     inputs, graph, _ = render_plan.picture_graph(
-        part, 0, sources, drawn, render_plan.Prepared("", tuple(tracks))
+        part, 0, sources, drawn, render_plan.Prepared("", tuple(tracks), where)
     )
     return Shot(sources[clip.media], frame, label, fmt.hdr, tuple(inputs), graph, files)
 

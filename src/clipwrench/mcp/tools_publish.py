@@ -27,7 +27,7 @@ REJECTED = re.compile(
 
 
 def _output(p: Project, name: str, ending: str) -> str:
-    name = name or p.id
+    name = name or p.plain_name
     if not re.fullmatch(r"[^/\0.][^/\0]{0,120}", name):
         raise UserError(f"'{name}' can't be used as a file name.", "Use a plain name.")
     p.output.mkdir(exist_ok=True)
@@ -53,13 +53,13 @@ def thumbnail_create(
             raise UserError(f"Frame {frame} is not on the timeline.", f"Use 0 to {t.frames - 1}.")
         clip = t.video[t.locate(frame)[0]]
         at = clip.source_frame(frame - t.starts()[t.locate(frame)[0]])
-        base = t.model_copy(update={"titles": []})
+        base = t.model_copy(update={"titles": [], "captions": None})
     elif source in t.media and t.media[source].has_video:
         total = t.media[source].frames(t.format)
         if frame >= total:
             raise UserError(f"Frame {frame} doesn't exist.", f"Use 0 to {total - 1}.")
         clip = Clip.model_validate({"id": "c0", "media": source, "in": 0, "out": total})
-        base, at = t.model_copy(update={"video": [clip], "titles": []}), frame
+        base, at = t.model_copy(update={"video": [clip], "titles": [], "captions": None}), frame
     else:
         raise UserError(f"There is no picture source '{source}'.", "Use 'timeline' or a media ID.")
     fmt = t.format
@@ -69,7 +69,7 @@ def thumbnail_create(
     if lines:
         base.titles = [Title(id="t0", start=frame, frames=1, lines=lines, style="title")]
     picture = frames([composed(p, base, frame)], fmt.rate, full_size=True)[0]
-    name = _output(p, file_name or f"{p.id}-thumbnail", ".jpg")
+    name = _output(p, file_name or f"{p.plain_name}-thumbnail", ".jpg")
     (p.output / name).write_bytes(picture)
 
     about: dict[str, Any] = {"file": f"output/{name}", "media": clip.media, "source_frame": at}

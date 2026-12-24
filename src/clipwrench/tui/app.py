@@ -52,14 +52,16 @@ def read_projects() -> list[tuple[str, str, str]]:
         if folder.name not in made:
             rows.append((folder.name, "", "not started yet"))
             continue
-        try:
-            timeline = made[folder.name].timeline()
-        except UserError:
-            rows.append((folder.name, "", "can't be read"))
-            continue
-        finished = len(list(made[folder.name].output.glob("*.mp4")))
-        state = f"{len(timeline.video)} clips, {finished} finished"
-        rows.append((folder.name, length(timeline), state))
+        for project in (made[folder.name], *made[folder.name].edits()):
+            try:
+                timeline = project.timeline()
+            except UserError:
+                rows.append((project.id, "", "can't be read"))
+                continue
+            state = f"{len(timeline.video)} clips"
+            if not project.edit_name:
+                state += f", {len(list(project.output.glob('*.mp4')))} finished"
+            rows.append((project.id, length(timeline), state))
     return rows
 
 

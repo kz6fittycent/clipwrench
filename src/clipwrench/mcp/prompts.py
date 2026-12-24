@@ -15,10 +15,10 @@ def edit_video(project: str, wishes: str = "") -> str:
 def make_short(project: str, topic: str = "", seconds: int = 45) -> str:
     """Pull one strong moment out of the footage as a vertical video."""
     return (f"{GUIDE}\n\n---\n\nMake one vertical short of about {seconds} seconds from the "
-            f"footage in '{project}'. Topic: {topic or 'the strongest single moment'}. Render "
-            "it with the preset 'vertical', which fills the tall frame by cutting off the sides: "
-            "first use adjust_clip with zoom to keep the subject in view, and check a preview. "
-            "Open with the hook in the first second.")  # fmt: skip
+            f"footage in '{project}'. Topic: {topic or 'the strongest single moment'}. Make it "
+            "a new edit with edit_create, shape vertical, and follow the guide's part about "
+            "shorts: hook in the first second, the subject in view in every clip, captions in "
+            "the picture. Check a preview, render, and review.")  # fmt: skip
 
 
 @server.prompt(title="Fix the sound")

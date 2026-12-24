@@ -118,7 +118,8 @@ def preview_render(
     t = p.timeline()
     last = min(end or t.frames, t.frames)
     whole = start == 0 and last == t.frames
-    name = f"r{t.revision}.mp4" if whole else f"r{t.revision}-{start}-{last}.mp4"
+    part = f"r{t.revision}" if whole else f"r{t.revision}-{start}-{last}"
+    name = f"{p.edit_name}-{part}.mp4" if p.edit_name else f"{part}.mp4"
     job_id = start_render(p, name, preview=True, span=None if whole else (start, last))
     return _report(wait_for(job_id, wait))
 

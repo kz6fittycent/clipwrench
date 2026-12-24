@@ -4,6 +4,7 @@ from typing import Annotated, Any, Literal
 
 from pydantic import Field
 
+from clipwrench.core import captions
 from clipwrench.core.edits import Edit
 from clipwrench.core.errors import UserError
 from clipwrench.core.project import Project
@@ -54,6 +55,7 @@ def timeline_get(
         "next_offset": offset + limit if offset + limit < len(t.video) else None,
         "music": [m.model_dump(mode="json") for m in t.music],
         "titles": [m.model_dump(exclude={"lead", "tail"}) for m in t.titles],
+        "captions": t.captions.model_dump() if t.captions else None,
         "loudness": t.loudness, "hdr": t.format.hdr,
         "markers": [m.model_dump() for m in t.markers],
         "problems": t.problems(), "note": UNTRUSTED,
@@ -90,6 +92,9 @@ def timeline_edit(
     if warnings:
         result["warnings"] = warnings[:30]
         result["fix"] = "Use whole phrases from transcript_read, unless the user wants this."
+    if after.captions and (missing := captions.unheard(p, after)):
+        result["no_captions_for"] = missing
+        result["to_caption_them"] = "Call transcribe for the ones with speech."
     return result
 
 

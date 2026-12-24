@@ -30,6 +30,13 @@ Source = Annotated[
 ]
 
 
+def _listed(p: Project) -> dict[str, Any]:
+    entry: dict[str, Any] = {"id": p.id, "revision": p.timeline().revision}
+    if more := [e.id for e in p.edits()]:
+        entry["more_edits"] = more
+    return entry
+
+
 @tool(READS)
 def project_list() -> dict[str, Any]:
     """List projects, and folders of footage that are not projects yet. Start here."""
@@ -40,7 +47,7 @@ def project_list() -> dict[str, Any]:
     waiting = sorted(name for name in folders if name not in known)
     return {
         "folder": str(root),
-        "projects": [{"id": p.id, "revision": p.timeline().revision} for p in projects],
+        "projects": [_listed(p) for p in projects],
         "folders_without_a_project": waiting,
         "hint": "The user puts footage in a subfolder here. project_create adopts one by name.",
     }
@@ -57,7 +64,7 @@ def project_create(
     """Make a project, or adopt a folder the user already filled with footage.
 
     Leave size and rate out to match the best footage. Set them only if the user wants a certain
-    format, such as 1080x1920 for a vertical short.
+    format. For a short from footage that already has a project, use edit_create.
     """
     fmt = None
     if width or height or fps_numerator:
@@ -73,6 +80,31 @@ def project_create(
             "files_found": len(project.files()), "next": "Call media_scan."}  # fmt: skip
 
 
+SHAPES = {"vertical": (1080, 1920), "square": (1080, 1080)}
+
+
+@tool(ADDS)
+def edit_create(
+    project: ProjectId,
+    name: Annotated[str, Field(min_length=1, max_length=80, description="Such as 'short-1'")],
+    shape: Annotated[
+        Literal["same", "vertical", "square"],
+        Field(description="vertical is 1080x1920, for shorts, reels and stories"),
+    ] = "same",
+    start_from: Annotated[
+        Literal["empty", "copy"], Field(description="copy begins with this edit's timeline")
+    ] = "empty",
+) -> dict[str, Any]:
+    """Make another edit of the same footage, such as a short from a long video. The edit you
+    give stays as it is. Media IDs and transcripts are shared, so nothing is scanned again. In a
+    vertical or square edit, wide clips fill the frame: choose what stays in view with
+    adjust_clip and its zoom."""
+    made = Project.open(project).add_edit(name, SHAPES.get(shape), start_from == "copy")
+    t = made.timeline()
+    return {"project": made.id, "revision": t.revision, "format": _format(t),
+            "clips": len(t.video), "next": "Use this project ID in every call for it."}  # fmt: skip
+
+
 @tool(READS)
 def project_open(project: ProjectId) -> dict[str, Any]:
     """Pick up a project: its format, length, media, finished files and recent jobs."""
@@ -84,6 +116,7 @@ def project_open(project: ProjectId) -> dict[str, Any]:
         "clips": len(t.video), "length_frames": t.frames, "length": t.timecode(t.frames),
         "media": {media_id: m.path for media_id, m in t.media.items()},
         "output_files": [f"output/{name}" for name in finished],
+        "other_edits": [e.id for e in (Project(p.folder), *p.edits()) if e.id != p.id],
         "recent_jobs": [{"job_id": j["id"], "kind": j["kind"], "status": j["status"]}
                         for j in jobs.recent(5, p.id)],
         "note": UNTRUSTED,

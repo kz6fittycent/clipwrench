@@ -3,8 +3,9 @@
 import re
 from dataclasses import dataclass
 
-from clipwrench.core.analysis import Word, ends_sentence
-from clipwrench.core.timeline import Timeline
+from clipwrench.core.analysis import Word, ends_sentence, heard
+from clipwrench.core.project import Project
+from clipwrench.core.timeline import Fix, Timeline
 
 LINE = 42  # characters; two lines at most
 LONGEST, GAP = 6.0, 0.8  # seconds
@@ -101,3 +102,91 @@ def chapters(timeline: Timeline) -> tuple[str, list[str]]:
         hours = f"{at // 3600}:{at // 60 % 60:02}" if at >= 3600 else f"{at // 60}"
         lines.append(f"{hours}:{at % 60:02} {' '.join(label.split())}")
     return "\n".join(lines), problems
+
+
+# In the picture: a few words at a time, in step with the voice.
+
+
+@dataclass(frozen=True)
+class Shown:
+    start: int  # timeline frames
+    end: int
+    words: tuple[str, ...]
+    active: int | None  # the word being said
+    lifted: bool  # out of the way of a name in the lower third
+
+
+def _bare(word: str) -> str:
+    return re.sub(r"^\W+|\W+$", "", word).lower()
+
+
+def corrected(words: list[Word], fixes: list[Fix]) -> list[Word]:
+    """Put in the right words where the recognizer misheard, at the same moment."""
+    for fix in fixes:
+        wanted = [b for w in fix.heard.split() if (b := _bare(w))]
+        if not wanted:
+            continue
+        result: list[Word] = []
+        at = 0
+        while at < len(words):
+            part = words[at : at + len(wanted)]
+            if [_bare(w.text) for w in part] != wanted:
+                result.append(words[at])
+                at += 1
+                continue
+            new = fix.show.split()
+            ending = re.search(r"[.,?!]+$", part[-1].text)
+            if new and ending and not re.search(r"[.,?!]$", new[-1]):
+                new[-1] += ending[0]
+            start, step = part[0].start, (part[-1].end - part[0].start) / max(len(new), 1)
+            result += [Word(start + n * step, start + (n + 1) * step, text)
+                       for n, text in enumerate(new)]  # fmt: skip
+            at += len(wanted)
+        words = result
+    return words
+
+
+def on_screen(project: Project, timeline: Timeline) -> list[Shown]:
+    """Every caption picture of the whole timeline. Work it out before slicing, so that a part
+    shows the same words together as the finished video."""
+    style = timeline.captions
+    if style is None:
+        return []
+    words = corrected(spoken(timeline, heard(project, timeline)), style.fixes)
+    words = [w for w in words if _bare(w.text)]
+    tall = timeline.format.height > timeline.format.width
+    most, letters = (4, 20) if tall else (8, 40)
+    rate = float(timeline.format.rate)
+    groups: list[list[Word]] = []
+    for word in words:
+        now = groups[-1] if groups else []
+        if (not now or len(now) == most or word.start - now[-1].end > 0.5
+                or len(" ".join(w.text for w in [*now, word])) > letters
+                or ends_sentence(now[-1].text)):  # fmt: skip
+            groups.append([word])
+        else:
+            now.append(word)
+    names = [(t.start, t.start + t.frames) for t in timeline.titles if t.style == "lower_third"]
+    found: list[Shown] = []
+    for number, group in enumerate(groups):
+        end = group[-1].end + 0.3
+        if number + 1 < len(groups) and groups[number + 1][0].start < end + 0.2:
+            end = groups[number + 1][0].start  # no flicker between two captions
+        last = min(round(end * rate), timeline.frames)
+        text = tuple(w.text.upper() if style.upper else w.text for w in group)
+        first = round(group[0].start * rate)
+        lifted = not tall and style.place == "auto" and any(
+            a < last and first < b for a, b in names)  # fmt: skip
+        begins = [round(w.start * rate) for w in group] if style.highlight else [first]
+        for i, (a, b) in enumerate(zip(begins, [*begins[1:], last], strict=True)):
+            a = max(a, found[-1].end if found else 0)
+            if a < b:
+                found.append(Shown(a, b, text, i if style.highlight else None, lifted))
+    return found
+
+
+def unheard(project: Project, timeline: Timeline) -> list[str]:
+    """Clips with sound that captions can't show, because nobody listened to them yet."""
+    known = heard(project, timeline)
+    return sorted({timeline.media[c.media].path for c in timeline.video
+                   if timeline.media[c.media].has_audio and c.media not in known})  # fmt: skip

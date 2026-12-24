@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, Any, Literal
 from clipwrench.core import jobs
 from clipwrench.core.errors import UserError
 from clipwrench.core.project import Project
-from clipwrench.core.timeline import Format, Media, Pacing
+from clipwrench.core.timeline import Format, Media, Pacing, Timeline
 
 if TYPE_CHECKING:
     import numpy as np
@@ -232,6 +232,18 @@ def unexplained_sounds(words: list[Word], levels: Levels) -> list[tuple[float, f
         loud = (~levels.quiet[a:b]).nonzero()[0]
         if len(loud) * STEP > 0.2:
             found.append((left.end + float(loud[0]) * STEP, left.end + float(loud[-1] + 1) * STEP))
+    return found
+
+
+def heard(project: Project, timeline: Timeline) -> dict[str, list[Word]]:
+    """The words of every clip on the timeline that was transcribed, in any language."""
+    found = {}
+    for media_id in {clip.media for clip in timeline.video}:
+        pattern = cache_file(project, timeline.media[media_id], "transcript", "*").name
+        files = sorted((project.work / "analysis").glob(pattern))
+        if files:
+            data = json.loads(files[0].read_text(encoding="utf-8"))
+            found[media_id] = [Word(*word) for word in data["words"]]
     return found
 
 

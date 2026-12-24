@@ -9,6 +9,7 @@ from pydantic import Field, ValidationError
 from clipwrench.core.errors import UserError
 from clipwrench.core.timeline import (
     Blur,
+    Captions,
     Clip,
     Color,
     Frame,
@@ -22,6 +23,7 @@ from clipwrench.core.timeline import (
     Timeline,
     Title,
     Zoom,
+    filling,
 )
 
 
@@ -147,6 +149,16 @@ class SetPacing(Model):
     )
 
 
+class ShowCaptions(Captions):
+    """Write the speech in the picture. Replaces earlier caption settings."""
+
+    op: Literal["show_captions"]
+
+
+class HideCaptions(Model):
+    op: Literal["hide_captions"]
+
+
 Edit = Annotated[
     InsertClip
     | TrimClip
@@ -162,7 +174,9 @@ Edit = Annotated[
     | ClearBlur
     | AddTitle
     | SetLoudness
-    | SetDynamicRange,
+    | SetDynamicRange
+    | ShowCaptions
+    | HideCaptions,
     Field(discriminator="op"),
 ]
 
@@ -192,7 +206,9 @@ def _apply(timeline: Timeline, edit: Edit) -> None:
             if at > len(video):
                 raise UserError(f"index {at} is past the end.", f"Use 0 to {len(video)}.")
             new = {"id": _new_id(timeline, "c"), "media": edit.media, "in": edit.start_in}
-            video.insert(at, Clip.model_validate({**new, "out": edit.out, "gain_db": edit.gain_db}))
+            clip = Clip.model_validate({**new, "out": edit.out, "gain_db": edit.gain_db})
+            clip.zoom = filling(None, timeline.media.get(edit.media), timeline.format)
+            video.insert(at, clip)
         case TrimClip():
             i = _clip_index(timeline, edit.id)
             changed = video[i].model_dump()
@@ -278,6 +294,10 @@ def _apply(timeline: Timeline, edit: Edit) -> None:
             timeline.loudness = edit.lufs
         case SetDynamicRange():
             timeline.format.hdr = edit.hdr
+        case ShowCaptions():
+            timeline.captions = Captions.model_validate(edit.model_dump(exclude={"op"}))
+        case HideCaptions():
+            timeline.captions = None
         case SetPacing():
             timeline.pacing = edit.pacing
 

@@ -17,7 +17,7 @@ from clipwrench.core.edits import Edit, apply_edits
 from clipwrench.core.errors import ConflictError, UserError
 from clipwrench.core.paths import media_root
 from clipwrench.core.probe import MediaInfo, fingerprint, probe
-from clipwrench.core.timeline import Format, Media, Timeline
+from clipwrench.core.timeline import Format, History, Media, Timeline, filling
 
 PROJECT_FILE = "project.json"
 MEDIA_SUFFIXES = frozenset(
@@ -54,9 +54,33 @@ def _format_of(info: MediaInfo) -> Format:
 
 
 class Project:
-    def __init__(self, folder: Path) -> None:
+    """A folder of footage and one edit of it.
+
+    A folder has a main edit and may have more, such as shorts. They share the footage and
+    everything learned about it; each has its own timeline and history. Folder names can't hold a
+    slash, so 'trip/short' always means the edit 'short' of the folder 'trip'.
+    """
+
+    def __init__(self, folder: Path, edit_name: str = "") -> None:
         self.folder = folder
-        self.id = folder.name
+        self.edit_name = edit_name
+        self.id = f"{folder.name}/{edit_name}" if edit_name else folder.name
+
+    @property
+    def file(self) -> Path:
+        if self.edit_name:
+            return self.folder / "edits" / f"{self.edit_name}.json"
+        return self.folder / PROJECT_FILE
+
+    @property
+    def plain_name(self) -> str:
+        """For the names of finished files."""
+        return self.id.replace("/", "-")
+
+    @property
+    def past(self) -> Path:
+        """Where this edit's revisions and its lock are."""
+        return self.work / "edits" / self.edit_name if self.edit_name else self.work
 
     @property
     def work(self) -> Path:
@@ -79,6 +103,43 @@ class Project:
         return folder
 
     @classmethod
+    def _place(cls, project_id: str) -> "Project":
+        name, slash, edit = project_id.partition("/")
+        folder = cls._folder(name)
+        if slash and (not re.fullmatch(r"[^/\0.][^/\0]{0,79}", edit)
+                      or (folder / "edits").resolve() != folder / "edits"):  # fmt: skip
+            raise UserError(f"'{project_id}' is not a project ID.", "Use one from the list.")
+        return cls(folder, edit)
+
+    def edits(self) -> list["Project"]:
+        """The other edits of this folder's footage."""
+        found = sorted((self.folder / "edits").glob("*.json"))
+        names = [f.stem for f in found if not f.name.startswith(".")]
+        return [Project(self.folder, name) for name in names]
+
+    def add_edit(self, name: str, size: tuple[int, int] | None, copy: bool) -> "Project":
+        """Another edit of the same footage: empty, or beginning as a copy of this one."""
+        now = self.timeline()
+        if not now.media:
+            raise UserError(f"'{self.id}' has no footage yet.", "Call media_scan on it first.")
+        made = self._place(f"{self.folder.name}/{name.strip()}")
+        if made.file.exists():
+            raise UserError(f"'{made.id}' already exists.", "Open it, or pick another name.")
+        new = Timeline(name=name, format=now.format, pacing=now.pacing, media=now.media,
+                       next_id=now.next_id, loudness=now.loudness)  # fmt: skip
+        if copy:
+            new = now.model_copy(update={"name": name, "revision": 1, "history": History()})
+        new = new.model_copy(deep=True)
+        new.format.auto = False
+        if size:
+            new.format.width, new.format.height = size
+            for clip in new.video:
+                clip.zoom = filling(clip.zoom, new.media.get(clip.media), new.format)
+        made.file.parent.mkdir(exist_ok=True)
+        made._write(new)
+        return made
+
+    @classmethod
     def create(cls, name: str, fmt: Format | None = None) -> "Project":
         """Make a project. If the user already made the folder, it is adopted as it is."""
         safe = re.sub(r"[/\0]", "-", name).strip().strip(".")
@@ -94,9 +155,9 @@ class Project:
 
     @classmethod
     def open(cls, project_id: str) -> "Project":
-        project = cls(cls._folder(project_id))
-        if not (project.folder / PROJECT_FILE).is_file():
-            known = ", ".join(p.id for p in cls.all()) or "none yet"
+        project = cls._place(project_id)
+        if not project.file.is_file():
+            known = ", ".join(e.id for p in cls.all() for e in (p, *p.edits())) or "none yet"
             raise UserError(f"There is no project '{project_id}'.", f"Projects: {known}.")
         return project
 
@@ -108,7 +169,7 @@ class Project:
     # Reading and writing the timeline
 
     def timeline(self) -> Timeline:
-        return self._read(self.folder / PROJECT_FILE)
+        return self._read(self.file)
 
     def _read(self, path: Path) -> Timeline:
         try:
@@ -116,7 +177,7 @@ class Project:
         except (OSError, ValidationError) as exc:
             raise UserError(
                 f"The timeline of '{self.id}' can't be read ({path.name}).",
-                f"Earlier revisions are in {self.work / 'history'}.",
+                f"Earlier revisions are in {self.past / 'history'}.",
             ) from exc
 
     def revision(self, number: int) -> Timeline:
@@ -127,19 +188,19 @@ class Project:
         return self._read(path)
 
     def _history_file(self, revision: int) -> Path:
-        return self.work / "history" / f"{revision:06}.json"
+        return self.past / "history" / f"{revision:06}.json"
 
     def _write(self, timeline: Timeline) -> None:
         """History first: replacing project.json is the moment the revision exists."""
         text = json.dumps(timeline.model_dump(mode="json"), indent=1, ensure_ascii=False)
         self._history_file(timeline.revision).parent.mkdir(parents=True, exist_ok=True)
         write_atomic(self._history_file(timeline.revision), text)
-        write_atomic(self.folder / PROJECT_FILE, text)
+        write_atomic(self.file, text)
 
     @contextmanager
     def _locked(self, expected_revision: int | None) -> Iterator[Timeline]:
-        self.work.mkdir(exist_ok=True)
-        with (self.work / "lock").open("w") as lock:
+        self.past.mkdir(parents=True, exist_ok=True)
+        with (self.past / "lock").open("w") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
             current = self.timeline()
             if expected_revision is not None and expected_revision != current.revision:
@@ -218,6 +279,8 @@ class Project:
                 lines.append(f"{kind} order is now {', '.join(now)}")
         if a.loudness != b.loudness:
             lines.append(f"loudness {a.loudness} -> {b.loudness}")
+        if a.captions != b.captions:
+            lines.append("captions in the picture changed")
         if a.pacing != b.pacing:
             lines.append(f"pacing {a.pacing} -> {b.pacing}")
         if a.markers != b.markers:

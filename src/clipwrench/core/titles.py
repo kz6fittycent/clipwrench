@@ -19,7 +19,8 @@ from clipwrench.core.timeline import Title
 if TYPE_CHECKING:
     from PIL.ImageFont import FreeTypeFont
 
-LOOK = 2  # raise when the drawing changes, so cached pieces are made again
+WHITE, SPOKEN = (255, 255, 255), (255, 214, 10)
+LOOK = 3  # raise when the drawing changes, so cached pieces are made again
 _ROOTS = (
     Path(os.environ.get("SNAP", "/nonexistent")) / "usr/share/fonts",
     Path("/usr/share/fonts"),
@@ -129,7 +130,8 @@ def runs(text: str) -> list[tuple[str, str]]:
     return spaced if strong == "L" else spaced[::-1]
 
 
-def _line_picture(text: str, size: int) -> Any:
+@lru_cache(maxsize=512)
+def _line_picture(text: str, size: int, color: tuple[int, int, int] = WHITE) -> Any:
     """One line: white letters with a soft dark edge, on nothing."""
     from PIL import Image, ImageDraw
 
@@ -156,7 +158,7 @@ def _line_picture(text: str, size: int) -> Any:
                                 max(round(tile.height * scale), 1)))  # fmt: skip
             picture.alpha_composite(tile, (x, max(baseline - round(tile.height * 0.86), 0)))
         else:
-            draw.text((x, baseline), piece, font=font, anchor="ls", fill=(255, 255, 255, 255),
+            draw.text((x, baseline), piece, font=font, anchor="ls", fill=(*color, 255),
                       stroke_width=edge, stroke_fill=(0, 0, 0, 200))  # fmt: skip
     return picture
 
@@ -203,12 +205,101 @@ def draw(title: Title, width: int, height: int) -> Drawn:
         block.alpha_composite(picture, (x, y))
         y += picture.height + gap
     margin = round(short * 0.06)
-    left, top = {
-        "title": ((width - block.width) // 2, (height - block.height) // 2),
-        "lower_third": (margin, height - block.height - margin * 2),
-        "corner": (margin, margin),
-    }[title.style]
+    if height > width:
+        # Short-video apps cover the lower third and the very top, and write along the right.
+        top_edge = round(height * 0.16)
+        middle = max(round(height * 0.36 - block.height / 2), top_edge)
+        places = {"title": ((width - block.width) // 2, middle),
+                  "lower_third": (margin, top_edge), "corner": (margin, top_edge)}  # fmt: skip
+    else:
+        places = {
+            "title": ((width - block.width) // 2, (height - block.height) // 2),
+            "lower_third": (margin, height - block.height - margin * 2),
+            "corner": (margin, margin),
+        }
+    left, top = places[title.style]
     data = io.BytesIO()
     block.save(data, "PNG")
     # Even positions keep the color planes of the video aligned.
     return Drawn(data.getvalue(), left // 2 * 2, top // 2 * 2, block.width, block.height)
+
+
+def drawable(text: str) -> str:
+    """The letters we have a font for: a transcript may hold anything."""
+    try:
+        runs(text)
+    except UserError:
+        return "".join(c for c in text if c == " " or any(_has(f, c) for f in FONTS))
+    return text
+
+
+@dataclass(frozen=True)
+class Band:
+    """The part of the picture where captions go. Every caption picture has this size."""
+
+    x: int
+    y: int
+    width: int
+    height: int
+    letters: int  # their size
+
+
+def caption_band(width: int, height: int, place: str) -> Band:
+    short, tall = min(width, height), height > width
+    size = max(round(short * (0.085 if tall else 0.055)), 8)
+    line = round(size * 1.45)
+    wide = round(width * (0.7 if tall else 0.74)) // 2 * 2
+    # A tall video keeps clear of what short-video apps draw over it: the lower 35 percent and
+    # the right edge. A wide one has room to move up while a name is shown in the lower third.
+    lowest = round(height * (0.65 if tall else 0.94))
+    room = 2 * line if tall or place != "auto" else round(height * 0.94) - round(height * 0.52)
+    top = {"auto": lowest - room, "middle": (height - room) // 2,
+           "high": round(height * (0.16 if tall else 0.06))}[place]  # fmt: skip
+    return Band((width - wide) // 4 * 2, top // 2 * 2, wide, room // 2 * 2, size)
+
+
+def _measure(word: str, size: int) -> float:
+    total = 0.0
+    for name, piece in runs(word):
+        font = _font(name, size)
+        assert font is not None  # noqa: S101
+        total += font.getlength(piece) * (size * 1.1 / EMOJI_SIZE if name == EMOJI else 1.0)
+    return total
+
+
+def draw_caption(words: tuple[str, ...], active: int | None, band: Band, lifted: bool) -> bytes:
+    """A few words on one or two lines, the one being said in color."""
+    from PIL import Image
+
+    picture = Image.new("RGBA", (band.width, band.height), (0, 0, 0, 0))
+    size, rows = band.letters, [list(range(len(words)))] if words else []
+    while words:
+        lengths = [_measure(w, size) for w in words]
+        gap, spare = size * 0.28, 4 * max(round(size * 0.05), 1)
+
+        def wide(row: list[int], lengths: list[float] = lengths, gap: float = gap) -> float:
+            return sum(lengths[i] for i in row) + gap * (len(row) - 1)
+
+        whole = list(range(len(words)))
+        rows = [whole]
+        if wide(whole) > band.width - spare and len(words) > 1:
+            splits = [(whole[:n], whole[n:]) for n in range(1, len(words))]
+            rows = list(min(splits, key=lambda pair: max(wide(pair[0]), wide(pair[1]))))
+        if max(wide(row) for row in rows) <= band.width - spare or size <= 8:
+            break
+        size = max(round(size * 0.92), 8)
+    line, edge = round(size * 1.3), max(round(size * 0.05), 1)
+    letters = "".join(words)
+    strong = next((d for c in letters if (d := unicodedata.bidirectional(c)) in ("L", "R", "AL")),
+                  "L")  # fmt: skip
+    top = 0 if lifted else band.height - line * len(rows) - round(size * 0.15)
+    for number, row in enumerate(rows):
+        x = (band.width - wide(row)) / 2
+        for i in row if strong == "L" else row[::-1]:
+            art = _line_picture(words[i], size, SPOKEN if i == active else WHITE)
+            place = max(round(x) - 2 * edge, 0), max(top + number * line, 0)
+            picture.alpha_composite(art, place)
+            x += lengths[i] + gap
+    data = io.BytesIO()
+    picture.save(data, "PNG", compress_level=1)
+    return data.getvalue()

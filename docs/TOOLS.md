@@ -22,6 +22,17 @@ Write captions of the timeline as SRT and VTT, and a chapter list from its marke
 - `project`: string, required. Project ID, from project_list
 - `file_name`: string, default `''`.
 
+## edit_create
+
+Make another edit of the same footage, such as a short from a long video. The edit you give stays as it is. Media IDs and transcripts are shared, so nothing is scanned again. In a vertical or square edit, wide clips fill the frame: choose what stays in view with adjust_clip and its zoom.
+
+*Makes changes.*
+
+- `project`: string, required. Project ID, from project_list
+- `name`: string, required. Such as 'short-1'
+- `shape`: `same` or `vertical` or `square`, default `'same'`. vertical is 1080x1920, for shorts, reels and stories
+- `start_from`: `empty` or `copy`, default `'empty'`. copy begins with this edit's timeline
+
 ## find_scenes
 
 Find where the picture changes abruptly inside a file. Useful for footage that was already edited or for screen recordings; a single phone take normally has none.
@@ -100,7 +111,7 @@ Render a small, quick version for the user to watch, whole or in part. It is sav
 
 ## project_create
 
-Make a project, or adopt a folder the user already filled with footage. Leave size and rate out to match the best footage. Set them only if the user wants a certain format, such as 1080x1920 for a vertical short.
+Make a project, or adopt a folder the user already filled with footage. Leave size and rate out to match the best footage. Set them only if the user wants a certain format. For a short from footage that already has a project, use edit_create.
 
 *Makes changes.*
 
@@ -309,6 +320,9 @@ See exact frames, large. To see motion, ask for several frames close together.
 
 - `id`: string, required.
 
+## hide_captions
+
+
 ## insert_clip
 
 - `media`: string, required.
@@ -342,6 +356,13 @@ See exact frames, large. To see motion, ask for several frames close together.
 ## set_pacing
 
 - `pacing`: `relaxed` or `brisk` or `tight`, required. relaxed: whole sentences, pauses kept. brisk: also cuts at pauses over 0.6 seconds. tight: cuts at every pause, for fast jump cuts
+
+## show_captions
+
+- `highlight`: boolean, default `True`. Color the word being said
+- `place`: `auto` or `middle` or `high`, default `'auto'`. auto keeps clear of the buttons in short-video apps
+- `upper`: boolean, default `False`. ALL CAPITALS
+- `fixes`: list of value, default `[]`. Corrections of misheard words; an empty show leaves them out
 
 ## split_clip
 

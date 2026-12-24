@@ -7,13 +7,14 @@ from typing import Any, Literal
 
 from clipwrench import __version__
 from clipwrench.core import jobs
+from clipwrench.core.analysis import heard
 from clipwrench.core.errors import UserError
 from clipwrench.core.probe import fingerprint
 from clipwrench.core.project import Project, write_atomic
 from clipwrench.core.speech_models import ALIGNER_EN, WHISPER_ANY, WHISPER_EN
 from clipwrench.core.timeline import Timeline, Zoom
 
-PREVIEW_HEIGHT = 360
+PREVIEW_SIDE = 360  # the shorter one
 Preset = Literal["source", "4k", "1080p", "vertical"]
 SIZES: dict[str, tuple[int, int]] = {"4k": (3840, 2160), "1080p": (1920, 1080),
                                      "vertical": (1080, 1920)}  # fmt: skip
@@ -45,9 +46,16 @@ def start_render(
     if span and not 0 <= span[0] < span[1] <= timeline.frames:
         raise UserError(f"Frames {span[0]} to {span[1]} are not on the timeline.",
                         f"Use a range within 0 to {timeline.frames}.")  # fmt: skip
-    name = output_name or f"{project.id}.mp4"
+    if timeline.captions and not heard(project, timeline):
+        raise UserError(
+            "There are no captions to show, because nothing was transcribed.",
+            "Call transcribe for the clips with speech, or use hide_captions.",
+        )
+    name = output_name or f"{project.plain_name}.mp4"
     if not re.fullmatch(r"[^/\0.][^/\0]{0,150}\.mp4", name):
         raise UserError(f"'{name}' can't be used as a file name.", "Use a plain name with .mp4.")
+    if not preview and (other := _made_by(project, name)) not in ("", project.id):
+        raise UserError(f"output/{name} was made from '{other}'.", "Give this one another name.")
     params = {"project": project.id, "revision": timeline.revision,
               "output": f"previews/{name}" if preview else name,
               "preview": preview, "span": list(span) if span else None,
@@ -57,6 +65,14 @@ def start_render(
 
 def _note(project: Project, output: str) -> Path:
     return project.work / "renders" / f"{output.replace('/', '-')}.json"
+
+
+def _made_by(project: Project, output: str) -> str:
+    """Which edit of the folder a file came from; empty if there is no such file of ours."""
+    note = _note(project, output)
+    if not note.exists() or not (project.output / output).exists():
+        return ""
+    return str(json.loads(note.read_text()).get("edit", project.folder.name))
 
 
 def remember(project: Project, output: str, about: dict[str, Any]) -> None:
@@ -71,6 +87,8 @@ def made_file(project: Project, output: str) -> dict[str, Any]:
     note, file = _note(project, output), project.output / output
     if not note.exists() or not file.exists():
         raise UserError(f"output/{output} was not made by this version.", "Render it first.")
+    if (other := _made_by(project, output)) != project.id:
+        raise UserError(f"output/{output} was made from '{other}'.", f"Use project '{other}'.")
     made: dict[str, Any] = json.loads(note.read_text())
     if made["fingerprint"] != fingerprint(file):
         raise UserError(f"output/{output} was changed after it was rendered.", "Render it again.")
@@ -80,17 +98,16 @@ def made_file(project: Project, output: str) -> dict[str, Any]:
 def shrunk(timeline: Timeline) -> Timeline:
     """The same timeline at preview size."""
     shape = timeline.format
-    height = min(PREVIEW_HEIGHT, shape.height)
-    width = round(shape.width * height / shape.height / 2) * 2
+    scale = min(PREVIEW_SIDE / min(shape.width, shape.height), 1)
+    width, height = (round(side * scale / 2) * 2 for side in (shape.width, shape.height))
     small = shape.model_copy(update={"width": width, "height": height})
     return timeline.model_copy(update={"format": small})
 
 
 def rendered_timeline(project: Project, made: dict[str, Any]) -> Timeline:
-    timeline = project.revision(made["revision"])
+    timeline = resized(project.revision(made["revision"]), made.get("preset", "source"))
     if made["span"]:
         timeline = timeline.slice(*made["span"])
-    timeline = resized(timeline, made.get("preset", "source"))
     return shrunk(timeline) if made["preview"] else timeline
 
 
