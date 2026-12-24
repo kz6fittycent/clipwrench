@@ -14,6 +14,8 @@ whole time.
 - **It doesn't cut people off.** Speech is cut between whole sentences, in real silence. Pausing to think is fine.
 - **It checks its own work.** After rendering it listens at every cut and looks at every title, and it measures loudness,
   black frames and music balance.
+- **Shorts too.** *"Make three Shorts from my gas tank video."* Each is its own vertical edit of the same footage, with
+  captions in the picture that light up word by word.
 - **The whole job.** Titles, dissolves, zoom, color, stabilizing, blurs that follow a license plate, captions, chapters,
   thumbnails, vertical video, HDR, and export to Shotcut, Kdenlive or OpenTimelineIO.
 - **Originals are never touched.** Results go in the project's `output` folder.

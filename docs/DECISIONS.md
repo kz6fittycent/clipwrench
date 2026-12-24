@@ -79,3 +79,11 @@
   license plate that was leaving, and uncovered its corner. Its box is now big enough for the part still in the picture.
 - **2026-12-23, made-up lyrics don't count as vocals.** Whisper invents phrases over instrumental music. Four instrumental
   tracks scored -1.21 or less, or as no speech; nine songs scored -0.96 or more. The limit is -1.1.
+- **2026-12-23, a folder can hold several edits.** `trip/short` is the edit `short` of the folder `trip`; a folder name can't
+  hold a slash, so this is never ambiguous. Edits share footage, transcripts and cached pieces, which are named by content.
+  Timeline, history and lock are separate. A finished file remembers its edit, so one can't overwrite or judge another's.
+- **2026-12-23, captions in the picture are one input.** One list of pictures per clip, not one input per word, so a long
+  video costs no more than a short one. Each picture is given the project's rate: ffmpeg's default clock for them is 25 Hz.
+  They are worked out for the whole timeline before slicing, so previews and stills group words as the final file does.
+- **2026-12-23, tall videos keep text in the safe area.** Google's overlay for Shorts leaves about 840 by 960 pixels free,
+  from 15 to 65 percent of the height. Captions end at 65 percent, and names go to the top.
