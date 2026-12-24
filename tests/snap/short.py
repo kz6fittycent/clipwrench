@@ -27,7 +27,7 @@ async def go() -> None:
 
         known = await call(c, "project_list")
         if NAME not in [p["id"] for p in known["projects"]]:
-            await call(c, "project_create", project=NAME)
+            await call(c, "project_create", name=NAME)
         files = (await call(c, "media_scan", project=NAME))["files"]
         clip = next(f for f in files if f["file"].lower().endswith((".mov", ".mp4")))
         await finished(await call(c, "transcribe", project=NAME, media=clip["media"]))
