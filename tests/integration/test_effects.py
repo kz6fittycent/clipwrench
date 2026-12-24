@@ -6,9 +6,9 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from PIL import Image
+from PIL import Image, ImageFilter
 
-from clipwrench.core import pictures, titles
+from clipwrench.core import encoders, pictures, titles
 from clipwrench.core.errors import UserError
 from clipwrench.core.project import Project
 from clipwrench.core.timeline import Format, Title
@@ -63,8 +63,14 @@ def output(project: Project) -> Path:
     return Path(run(project)["output"])
 
 
-def test_awkward_titles_are_drawn_right(home: Path) -> None:
+@pytest.mark.parametrize("gpu", [True, False])
+def test_awkward_titles_are_drawn_right(
+    home: Path, monkeypatch: pytest.MonkeyPatch, gpu: bool
+) -> None:
     """Lessons 1, 2 and 4: every character appears, no stray boxes, and nothing turns black."""
+    if not gpu:
+        software = tuple(e for e in encoders.CANDIDATES if e.name.startswith("lib"))
+        monkeypatch.setattr(encoders, "CANDIDATES", software)
     project = project_with(picture(f"color=0x5a5a5a:s={W}x{H}:r=30", home / "plain.mp4", 10))
     lines = [[text] for text in AWKWARD] + [["Two lines:", "it's one title"]]
     edit(project, insert(0, 300), *(
@@ -83,7 +89,11 @@ def test_awkward_titles_are_drawn_right(home: Path) -> None:
         where = np.s_[drawn.y : drawn.y + drawn.height, drawn.x : drawn.x + drawn.width]
         alpha[where] = np.asarray(art.getchannel("A"), float) / 255
         letters[where] = np.asarray(art.convert("L"), float)
-        assert np.abs(frame[alpha == 0] - plain).max() <= 14, title.lines  # only coding noise
+        # Coding noise reaches a few pixels past the letters. Beyond that nothing may change.
+        close = np.asarray(Image.fromarray((alpha > 0).astype(np.uint8) * 255)
+                           .filter(ImageFilter.MaxFilter(17))) > 0  # fmt: skip
+        assert np.abs(frame[~close] - plain).max() <= 6, title.lines
+        assert np.abs(frame[close & (alpha == 0)] - plain).max() <= 40, title.lines
         expected = plain * (1 - alpha) + letters * alpha
         assert np.abs(frame - expected).mean() < 1.5, title.lines
         assert np.corrcoef(frame.ravel(), expected.ravel())[0, 1] > 0.97, title.lines
