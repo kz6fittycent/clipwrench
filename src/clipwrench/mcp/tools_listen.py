@@ -53,7 +53,8 @@ def transcribe(
             "Tell the user the size, and call again with allow_download=true if they agree.",
         )
     p = Project.open(project)
-    done = finished_or_job(p, media, "transcript", language, wait)
+    # The transcript may outlive the models, which review needs too. This gets them back.
+    done = finished_or_job(p, media, "transcript", language, wait, again=bool(missing))
     if "job_id" in done:
         return done
     result = {"status": "done", "language": done["language"], "words": len(done["words"]),

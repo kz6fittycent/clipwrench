@@ -402,8 +402,8 @@ def review(project: Project, output: str, log: Path,
         "file": f"output/{output}", "revision": made["revision"],
         "problems": sum(f["severity"] == "problem" for f in findings),
         "to_check": sum(f["severity"] == "check" for f in findings),
-        "findings": findings, "levels": levels, **lengths,
         "cuts_listened_to": listened, "not_checked": not_checked,
+        "findings": findings, "levels": levels, **lengths,
     }  # fmt: skip
     write_atomic(project.work / "renders" / f"{Path(output).name}.review.json", json.dumps(result))
     return result

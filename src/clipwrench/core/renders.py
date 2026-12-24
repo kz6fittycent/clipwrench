@@ -10,6 +10,7 @@ from clipwrench.core import jobs
 from clipwrench.core.errors import UserError
 from clipwrench.core.probe import fingerprint
 from clipwrench.core.project import Project, write_atomic
+from clipwrench.core.speech_models import ALIGNER_EN, WHISPER_ANY, WHISPER_EN
 from clipwrench.core.timeline import Timeline, Zoom
 
 PREVIEW_HEIGHT = 360
@@ -93,11 +94,17 @@ def rendered_timeline(project: Project, made: dict[str, Any]) -> Timeline:
     return shrunk(timeline) if made["preview"] else timeline
 
 
+def _what_review_can_use(project: Project) -> list[str]:
+    models = [m.name for m in (WHISPER_EN, WHISPER_ANY, ALIGNER_EN) if m.installed]
+    return models + sorted(f.name for f in (project.work / "analysis").glob("*-transcript*"))
+
+
 def start_review(project: Project, output: str) -> str:
     made = made_file(project, output)
     params = {"project": project.id, "output": output, "fingerprint": made["fingerprint"],
-              "version": __version__}  # fmt: skip
-    # A long one finishes between two calls. The same file needs no second look.
+              "version": __version__, "knows": _what_review_can_use(project)}  # fmt: skip
+    # A long one finishes between two calls. The same file needs no second look, unless there is
+    # a new transcript or speech model, with which more can be checked.
     for job in jobs.recent(200, project.id):
         if job["kind"] == "review" and job["status"] == "done" and jobs.params_of(job) == params:
             return str(job["id"])

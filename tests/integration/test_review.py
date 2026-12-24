@@ -101,6 +101,22 @@ def test_a_finished_review_is_not_started_over(
     first = renders.start_review(talk, name)
     jobs.update(first, status="done", result="{}")
     assert renders.start_review(talk, name) == first
+    # With another transcript there is more to check.
+    (talk.work / "analysis" / "new-transcript1-en.json").write_text("{}")
+    assert renders.start_review(talk, name) != first
+
+
+def test_missing_models_come_back_though_the_transcript_exists(
+    talk: Project, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """After a reinstall review had no model, and transcribe only returned the old transcript."""
+    from clipwrench.core import jobs
+    from clipwrench.mcp.tools_listen import transcribe
+
+    monkeypatch.setattr(jobs, "spawn_worker", lambda _: 0)
+    with pytest.raises(Exception, match="581 MB"):
+        transcribe(talk.id, "m1")
+    assert "job_id" in transcribe(talk.id, "m1", allow_download=True, wait=0)
 
 
 def test_clipped_word_is_found(talk: Project) -> None:

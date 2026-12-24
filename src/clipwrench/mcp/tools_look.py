@@ -245,14 +245,19 @@ def find_scenes(project: ProjectId, media: MediaId, wait: WaitSeconds = 30) -> d
 
 
 def finished_or_job(
-    p: Project, media_id: str, kind: analysis.Kind, variant: str, wait: float
+    p: Project,
+    media_id: str,
+    kind: analysis.Kind,
+    variant: str,
+    wait: float,
+    again: bool = False,
 ) -> dict[str, Any]:
     """The cached result, or a job to ask about later."""
     media = p.timeline().media.get(media_id)
     if media is None:
         raise UserError(f"There is no media '{media_id}'.", "Call media_scan for the IDs.")
     cached = analysis.read(p, media, kind, variant)
-    if cached is not None:
+    if cached is not None and not again:
         return cached
     job = wait_for(analysis.request(p, media_id, kind, variant), wait)
     if job["status"] == "done" and (cached := analysis.read(p, media, kind, variant)) is not None:
