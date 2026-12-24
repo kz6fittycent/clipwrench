@@ -17,7 +17,7 @@ from clipwrench.mcp import (
     tools_look,
     tools_publish,
 )
-from clipwrench.mcp.app import server
+from clipwrench.mcp.app import refuse_unknown, server
 from clipwrench.mcp.watch import Watch
 
 if TYPE_CHECKING:
@@ -31,7 +31,7 @@ DEFAULT_PORT = 8765
 def run_stdio() -> None:
     # The SDK keeps stdout for the protocol and sends stray output to stderr.
     threading.Thread(target=jobs.resume_interrupted, daemon=True).start()
-    server.middleware.append(Watch("stdio"))
+    server.middleware.extend([Watch("stdio"), refuse_unknown])
     server.run()
 
 
@@ -92,7 +92,7 @@ def run_http(host: str, port: int, lan: bool) -> int:
             "WARNING: anyone on your network who has the token can use this server, see your "
             "footage and fill your disk. The connection is not encrypted."
         )
-    server.middleware.append(Watch("http"))
+    server.middleware.extend([Watch("http"), refuse_unknown])
     token = access_token()
     _say(f"URL: http://{host}:{port}/mcp\nToken: {token}")
     threading.Thread(target=jobs.resume_interrupted, daemon=True).start()

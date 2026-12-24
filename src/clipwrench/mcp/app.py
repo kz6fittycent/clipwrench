@@ -1,6 +1,7 @@
 """The server object, and what every tool shares."""
 
 import functools
+import inspect
 import time
 from collections.abc import Callable
 from importlib import resources
@@ -11,7 +12,7 @@ from pydantic import Field
 from clipwrench import APP_NAME, APP_TITLE, __version__
 from clipwrench.core import jobs
 from clipwrench.core.errors import UserError
-from clipwrench.mcp.sdk import MCPServer, ToolAnnotations, ToolError
+from clipwrench.mcp.sdk import MCPServer, ToolAnnotations, ToolError, refusal
 
 P = ParamSpec("P")
 R = TypeVar("R")
@@ -44,6 +45,20 @@ server = MCPServer(APP_NAME, title=APP_TITLE, version=__version__, instructions=
                    log_level="WARNING")  # fmt: skip
 
 
+known: dict[str, set[str]] = {}  # tool: its arguments
+
+
+async def refuse_unknown(ctx: Any, call_next: Any) -> Any:
+    """Middleware. The SDK drops an argument it doesn't know, so a slip would go unnoticed."""
+    params = ctx.params if isinstance(ctx.params, dict) else {}
+    given, names = params.get("arguments"), known.get(str(params.get("name")))
+    if ctx.method == "tools/call" and names is not None and isinstance(given, dict):
+        if odd := sorted(given.keys() - names):
+            text = f"There is no argument {', '.join(odd)}. Use: {', '.join(sorted(names))}."
+            return refusal(text)
+    return await call_next(ctx)
+
+
 def tool(annotations: ToolAnnotations) -> Callable[[Callable[P, R]], Callable[P, R]]:
     """Register a tool whose UserErrors reach the model as text it can act on."""
 
@@ -56,6 +71,7 @@ def tool(annotations: ToolAnnotations) -> Callable[[Callable[P, R]], Callable[P,
                 raise ToolError(str(exc)) from exc
 
         server.tool(annotations=annotations)(guarded)
+        known[function.__name__] = set(inspect.signature(function).parameters)
         return guarded
 
     return register

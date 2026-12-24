@@ -21,6 +21,7 @@ from clipwrench.core.timeline import Blur, Clip, Format, Media
 WIDTH = 480
 SAME, FOUND_AGAIN, LEARN = 0.6, 0.72, 0.8  # correlation with a confirmed picture
 SMEARED = 0.6  # correlation with the frame before, good enough for a moment of motion blur
+ROOM = 5  # pixels a match can move in when the thing lies against the border
 COAST = 15  # frames to carry on in the same direction, for things leaving the picture
 Gray = np.ndarray[Any, np.dtype[np.float32]]
 
@@ -157,16 +158,36 @@ class _Follower:
             for picture, at_scale in pictures:
                 template = _resized(picture, scale * change / at_scale)
                 th, tw = template.shape
-                left = top = 0
+                left = top = up = side = 0
                 area = now
                 if center is not None:
-                    left = max(round(center[0] - tw / 2) - self.reach, 0)
-                    top = max(round(center[1] - th / 2) - self.reach, 0)
-                    area = now[top : top + th + 2 * self.reach, left : left + tw + 2 * self.reach]
+                    shown = self.part(template.shape, center, now.shape, ROOM)
+                    if shown is None:
+                        continue
+                    template, up, side = template[shown], shown[0].start, shown[1].start
+                    left = max(round(center[0] - tw / 2) + side - self.reach, 0)
+                    top = max(round(center[1] - th / 2) + up - self.reach, 0)
+                    h, w = template.shape
+                    area = now[top : top + h + 2 * self.reach, left : left + w + 2 * self.reach]
                 score, y, x = _match(area, template)
                 if score > best[0]:
-                    best = (score, left + x + tw / 2, top + y + th / 2, scale * change)
+                    best = (score, left + x - side + tw / 2, top + y - up + th / 2, scale * change)
         return best
+
+    @staticmethod
+    def part(shape: tuple[int, ...], center: tuple[float, float], picture: tuple[int, ...],
+             room: int = 0) -> tuple[slice, slice] | None:  # fmt: skip
+        """What to look for of a thing that is partly out of the picture, or about to be: a whole
+        one could only be found lying against the border. None if too little is left."""
+        slices = []
+        for size, middle, limit in zip(shape, (center[1], center[0]), picture, strict=True):
+            first = round(middle - size / 2)
+            low = max(room - first, 0)
+            high = min(limit - room - first, size)
+            if high - low < max(0.4 * size, 6):
+                return None
+            slices.append(slice(low, high))
+        return slices[0], slices[1]
 
     def cut(self, now: Gray, x: float, y: float, scale: float) -> Gray | None:
         h, w = (round(n * scale) for n in self.known[0][0].shape)
@@ -178,16 +199,32 @@ class _Follower:
     def alike(self, now: Gray, x: float, y: float, scale: float) -> bool:
         """Correlation ignores brightness and contrast, so any light-dark edge looks like any
         other. A real match also resembles the very first picture in those."""
-        patch, first = self.cut(now, x, y, scale), self.known[0][0]
-        if patch is None:
+        original = _resized(self.known[0][0], scale)
+        shown = self.part(original.shape, (x, y), now.shape)
+        if shown is None:
             return False
-        original = _resized(first, scale)
-        h, w = (min(a, b) for a, b in zip(patch.shape, original.shape, strict=True))
-        patch, original = patch[:h, :w], original[:h, :w]
+        h, w = original.shape
+        top, left = round(y - h / 2) + shown[0].start, round(x - w / 2) + shown[1].start
+        original = original[shown]
+        patch = now[top : top + original.shape[0], left : left + original.shape[1]]
         contrast = (float(patch.std()) + 2) / (float(original.std()) + 2)
         same = float(np.corrcoef(patch.ravel(), original.ravel())[0, 1])
         return (abs(float(patch.mean() - original.mean())) < 40 and 0.55 < contrast < 1.8
                 and same > 0.45)  # fmt: skip
+
+    def slipped(self, last: int, now: Gray, old: tuple[float, float], new: tuple[float, float],
+                scale: float) -> bool:  # fmt: skip
+        """Partly out of the picture, what is left may look the same everywhere, like a bumper.
+        Then the match must also have moved the way the camera did."""
+        h, w = (n * scale for n in self.known[0][0].shape)
+        rows, cols = now.shape
+        if (new[0] - w / 2 >= ROOM and new[0] + w / 2 <= cols - ROOM
+                and new[1] - h / 2 >= ROOM and new[1] + h / 2 <= rows - ROOM):  # fmt: skip
+            return False
+        moved = camera_shift(self.frame(last), now, new, self.reach)
+        return moved is not None and (
+            abs(new[0] - old[0] - moved[0]) > 2 or abs(new[1] - old[1] - moved[1]) > 2
+        )
 
     def walk(self, frames: range, place: tuple[float, float, float], look_everywhere: bool
              ) -> dict[int, tuple[float, float, float, bool]]:  # fmt: skip
@@ -202,6 +239,8 @@ class _Follower:
             if not missing:
                 score, nx, ny, ns = self.search(now, (x + vx, y + vy), scale)
                 sure = score >= SAME and self.alike(now, nx, ny, ns)
+                if sure and self.slipped(number - frames.step, now, (x, y), (nx, ny), ns):
+                    sure, before = False, None
                 if not sure and before is not None and smeared < 10:
                     # Motion blur: follow the frame before for a moment, but don't call it sure.
                     area_x = max(round(x + vx - before.shape[1] / 2) - self.reach, 0)

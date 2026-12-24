@@ -32,6 +32,7 @@ class _Context:
     made: int = 0
     reused: int = 0
     warnings: list[str] = field(default_factory=list)
+    begin: int = 0  # where the rendered part starts on the timeline
 
 
 def packet_times(path: Path) -> tuple[list[int], int]:
@@ -154,10 +155,10 @@ def _prepare(timeline: Timeline, index: int, source: Path, ctx: _Context) -> Pre
             write_atomic(saved, json.dumps(made))
         for first, last in json.loads(saved.read_text())["lost"][:5]:
             a, b = (max(n - clip.lead, 0) for n in (first, last))
-            at = timeline.starts()[index]
+            at = ctx.begin + timeline.starts()[index]
             if first - clip.lead < clip.frames and last > clip.lead:
                 ctx.warnings.append(
-                    f"{timeline.describe(index)}: the blur could not see what it follows in "
+                    f"Clip {clip.id}: the blur could not see what it follows in "
                     f"timeline frames {at + a} to {at + min(b, clip.frames)}. It is out of the "
                     "picture, or uncovered. Look with view_frames, and add a blur_region with "
                     "follow off, or another box, where it shows."
@@ -274,7 +275,8 @@ def render(project: Project, revision: int, output_name: str, log: Path,
     project.output.mkdir(exist_ok=True)
     for stale in cache.glob("part-*"):
         stale.unlink()
-    ctx = _Context(cache, log, lambda share: progress(share * 0.95))
+    ctx = _Context(cache, log, lambda share: progress(share * 0.95),
+                   begin=span[0] if span else 0)  # fmt: skip
 
     fmt = timeline.format
     pictures = {t.id: titles.draw(t, fmt.width, fmt.height) for t in timeline.titles}

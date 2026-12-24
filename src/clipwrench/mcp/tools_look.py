@@ -11,6 +11,7 @@ from clipwrench.core.errors import UserError
 from clipwrench.core.paths import media_root
 from clipwrench.core.pictures import Shot, composed
 from clipwrench.core.project import Project
+from clipwrench.core.render_plan import known_tracks
 from clipwrench.core.timeline import Format, Timeline
 from clipwrench.mcp.app import (
     ADDS,
@@ -144,6 +145,7 @@ class _Pictures:
         self.shape = (t.format.width, t.format.height)
         self.path: Path | None = None
         self.hdr: Literal["HLG", "PQ"] | None = None
+        self.unseen: set[str] = set()  # clips with a blur that the stills lack
         if self.whole:
             self.total = t.frames
         elif source in t.media:
@@ -172,7 +174,18 @@ class _Pictures:
         if self.path:
             return Shot(self.path, frame, text, self.hdr)
         clip = t.video[t.locate(frame)[0]]
+        part = t.slice(frame, frame + 1)
+        if len(known_tracks(part, 0, self.project.work / "cache")) < len(part.video[0].blur):
+            self.unseen.add(clip.id)
         return composed(self.project, t, frame, f"{text}  {clip.id}" if label else "")
+
+    def note(self) -> str:
+        """What these stills don't show yet."""
+        if not self.unseen:
+            return ""
+        return (f"\nNot shown yet: the blur of {', '.join(sorted(self.unseen))}. It is saved. "
+                "Its path is worked out by preview_render or render_start; look again "
+                "after that.")  # fmt: skip
 
 
 @tool(READS)
@@ -194,6 +207,7 @@ def view_contact_sheet(
     sheet = pictures.contact_sheet([view.shot(f, label=True) for f in picked],
                                    view.timeline.format.rate, view.shape)  # fmt: skip
     text = f"{source}, frames {start} to {last}. Left to right, top to bottom: {picked}"
+    text += view.note()
     return [text, Image(data=sheet, format="jpeg")]
 
 
@@ -214,7 +228,7 @@ def view_frames(
     result: list[Any] = []
     for frame, data in zip(frames, images, strict=True):
         result += [f"{source} frame {frame}", Image(data=data, format="jpeg")]
-    return result
+    return [*result, view.note()[1:]] if view.unseen else result
 
 
 @tool(ADDS)

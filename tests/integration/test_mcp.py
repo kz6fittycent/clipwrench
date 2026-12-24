@@ -363,3 +363,12 @@ def test_speech_to_clean_cuts(home: Path) -> None:
             assert says == [text[2], text[0]]
 
     anyio.run(go)
+
+
+def test_a_misspelled_argument_is_refused_by_name(home: Path) -> None:
+    async def go() -> str:
+        async with connect(*SERVER) as client:
+            return await refused(client, "project_create", name="a", widht=1920)
+
+    said = anyio.run(go)
+    assert "widht" in said and "width" in said

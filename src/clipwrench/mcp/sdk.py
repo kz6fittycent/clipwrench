@@ -5,12 +5,23 @@ from typing import TYPE_CHECKING, Any
 from mcp.server import MCPServer
 from mcp.server.mcpserver import Image
 from mcp.server.mcpserver.exceptions import ToolError
-from mcp.types import ToolAnnotations
+from mcp.types import CallToolResult, TextContent, ToolAnnotations
 
 if TYPE_CHECKING:
     from mcp.server.transport_security import TransportSecuritySettings
 
-__all__ = ["Image", "MCPServer", "ToolAnnotations", "ToolError", "TransportSecuritySettings"]
+__all__ = [
+    "Image",
+    "MCPServer",
+    "ToolAnnotations",
+    "ToolError",
+    "TransportSecuritySettings",
+    "refusal",
+]
+
+
+def refusal(text: str) -> CallToolResult:
+    return CallToolResult(content=[TextContent(type="text", text=text)], is_error=True)
 
 
 def __getattr__(name: str) -> Any:

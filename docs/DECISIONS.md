@@ -53,7 +53,8 @@
   didn't notice, which is dangerous for a tool that hides license plates. Now each match must resemble confirmed pictures
   of the thing in shape, brightness and contrast. When it is gone, the whole picture is searched until it returns, and
   every unsure stretch is reported. Meanwhile the box moves with the camera, so it leaves the picture and returns
-  with the thing; it used to wait at the edge. Tested on a generated pan and one real hand-held clip. Things that turn or
+  with the thing; it used to wait at the edge. Near the edge only the visible part is matched, and the match must agree
+  with the camera's motion, because half a bumper looks the same everywhere. Tested on a generated pan and one real hand-held clip. Things that turn or
   deform a lot will be reported as lost. Look at OpenCV again if that happens often.
 - **2026-12-23, `review` judges the finished file, not the plan.** It redraws each title and compares pixels, measures the
   sound, and listens at the cuts with Whisper and wav2vec2. Whisper alone only gives a "check", never a "problem".
@@ -73,3 +74,4 @@
   built, installed, checked with `clipwrench doctor`, uploaded to candidate, and announced in a call-for-testing issue.
   The owner's `/promote <revision> stable done` comment there releases it. A weekly check rebuilds the released version
   when Ubuntu fixes something inside it. No automatic screenshots: there is no terminal to photograph.
+- **2026-12-23, an unknown argument is an error.** The SDK drops it silently, so a render once got another name than asked for.

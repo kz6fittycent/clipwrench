@@ -12,6 +12,7 @@ from clipwrench.core import encoders, pictures, titles
 from clipwrench.core.errors import UserError
 from clipwrench.core.project import Project
 from clipwrench.core.timeline import Format, Title
+from clipwrench.mcp.tools_look import view_frames
 from clipwrench.worker.mix import measure, raw_input
 from tests.conftest import RATE, ffmpeg, read_numbers, read_sound
 from tests.integration.test_render import edit, run
@@ -202,8 +203,10 @@ def test_blur_follows_what_it_hides(home: Path) -> None:
     x, y = places[40]
     edit(project, {"op": "blur_region", "id": clip, "at": 40, "x": x / W, "y": y / H,
                    "w": 60 / W, "h": 24 / H})  # fmt: skip
+    assert "Not shown yet: the blur" in view_frames(project.id, "timeline", [40])[-1]
     result = run(project)
     assert result["warnings"] == []
+    assert len(view_frames(project.id, "timeline", [40])) == 2
     shown = gray_frames(Path(result["output"]), list(range(90)))
     for frame, (x, y) in zip(shown, places, strict=True):
         inside = frame[int(y) + 2 : int(y) + 22, int(x) + 2 : int(x) + 58]
@@ -257,6 +260,30 @@ def test_blur_finds_its_target_again_after_a_pan() -> None:
     for n in gone:
         if places[n][0] < -100:
             assert (path.left[n] + path.size[0]) * 480 <= 0, n
+
+
+def test_blur_slides_out_with_what_it_hides() -> None:
+    """Over the bottom edge, along a bumper that looks the same everywhere: a match lying against
+    the border seems fine there, while the plate is already leaving the box."""
+    from clipwrench.worker.track import follow
+
+    rng = np.random.default_rng(5)
+    bars = np.array(Image.fromarray(rng.integers(20, 230, (1, 24)).astype(np.uint8))
+                    .resize((480, 1), Image.Resampling.BICUBIC), float)  # fmt: skip
+    world = np.repeat(bars, 720, axis=0) + rng.normal(0, 6, (720, 480))
+    floor = np.array(Image.fromarray(rng.integers(50, 200, (90, 20)).astype(np.uint8))
+                     .resize((160, 720), Image.Resampling.BICUBIC), float)  # fmt: skip
+    world[:, :160] = floor
+    world[400:416, 215:275] = np.kron(rng.integers(0, 2, (4, 15)) * 120.0 + 60, np.ones((4, 4)))
+    tops = [max(round(230 - 2.5 * max(n - 10, 0)), 0) for n in range(56)]
+    video = np.array([np.clip(world[t : t + 270], 0, 255) for t in tops], np.uint8)
+    path = follow(video, 5, (200 / 480, 140 / 270, 90 / 480, 90 / 270))
+    unsure = {n for a, b in path.lost for n in range(a, b)}
+    for n, t in enumerate(tops):
+        y = 400 - t
+        low, high = path.top[n] * 270, (path.top[n] + path.size[1]) * 270
+        if y < 266:
+            assert (low <= y and high >= min(y + 16, 270)) or n in unsure, (n, y, low, high)
 
 
 def test_stabilizing_calms_a_shaky_shot(home: Path) -> None:
