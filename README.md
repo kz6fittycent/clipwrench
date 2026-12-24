@@ -31,7 +31,7 @@ You need Linux with `snapd`, and [snapcraft](https://snapcraft.io/docs) to build
 
 The first time it listens to speech, it asks before downloading a 581 MB speech model.
 
-More in the [wiki](https://github.com/kz6fittycent/clipwrench/wiki): setup, other AI apps, pacing, troubleshooting.
+More in the [guide](docs/guide/README.md): setup, other AI apps, pacing, troubleshooting.
 
 ## How fast it cuts
 
