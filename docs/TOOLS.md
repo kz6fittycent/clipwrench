@@ -302,6 +302,8 @@ See exact frames, large. To see motion, ask for several frames close together.
 - `w`: number, required.
 - `h`: number, required.
 - `follow`: boolean, default `True`. Follow it through the clip
+- `first`: integer, default `None`. First source frame that shows it
+- `last`: integer, default `None`.
 
 ## clear_blur
 

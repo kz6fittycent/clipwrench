@@ -215,6 +215,28 @@ def test_blur_follows_what_it_hides(home: Path) -> None:
     assert np.abs(shown[0][:100] - far).mean() < 6  # the rest is untouched
 
 
+@pytest.mark.parametrize("follow", [True, False])
+def test_blur_only_between_two_frames(home: Path, follow: bool) -> None:
+    places = moving_plate(home / "plate.mp4")
+    project = project_with(home / "plate.mp4")
+    edit(project, insert(0, 90))
+    clip = project.timeline().video[0].id
+    x, y = places[40]
+    blur = {"op": "blur_region", "id": clip, "at": 40, "x": x / W, "y": y / H, "w": 60 / W,
+            "h": 24 / H, "follow": follow, "last": 50}  # fmt: skip
+    edit(project, {**blur, "first": 35})
+    shown = gray_frames(Path(run(project)["output"]), [34, 40, 51])
+    assert [_plate(f, places[n]) < 45 for f, n in zip(shown, (34, 40, 51), strict=True)] == [
+        False, True, False]  # fmt: skip
+    with pytest.raises(UserError, match="first"):
+        edit(project, {**blur, "first": 45})
+
+
+def _plate(frame: np.ndarray, place: tuple[float, float]) -> float:
+    x, y = int(place[0]), int(place[1])
+    return float(frame[y + 2 : y + 22, x + 2 : x + 58].std())
+
+
 def panned(frames: int = 200) -> tuple[np.ndarray, list[tuple[float, float]]]:
     """The camera swings away from a plate and back, fast, past things that look a bit alike."""
     rng = np.random.default_rng(11)

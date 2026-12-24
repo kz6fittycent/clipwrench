@@ -109,6 +109,8 @@ class BlurRegion(Model):
     w: Annotated[float, Field(gt=0, le=1)]
     h: Annotated[float, Field(gt=0, le=1)]
     follow: bool = Field(default=True, description="Follow it through the clip")
+    first: Frame | None = Field(default=None, description="First source frame that shows it")
+    last: Frame | None = None
 
 
 class ClearBlur(Model):
@@ -258,6 +260,12 @@ def _apply(timeline: Timeline, edit: Edit) -> None:
                 raise UserError(
                     f"source frame {edit.at} is not in clip {edit.id}.",
                     f"Use {video[i].start_in} to {video[i].out - 1}.",
+                )
+            low = edit.at if edit.first is None else edit.first
+            if not low <= edit.at <= (edit.at if edit.last is None else edit.last):
+                raise UserError(
+                    f"source frame {edit.at} is not between first and last.",
+                    "Give the box for a frame in which it is blurred.",
                 )
             video[i].blur.append(Blur.model_validate(edit.model_dump(exclude={"op", "id"})))
         case ClearBlur():

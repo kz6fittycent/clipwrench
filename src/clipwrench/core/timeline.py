@@ -94,6 +94,8 @@ class Blur(Model):
     w: Annotated[float, Field(gt=0, le=1)]
     h: Annotated[float, Field(gt=0, le=1)]
     follow: bool = True
+    first: Frame | None = None  # source frames; the whole clip if left out
+    last: Frame | None = None
 
 
 class Clip(Span):

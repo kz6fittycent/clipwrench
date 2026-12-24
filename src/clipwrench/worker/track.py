@@ -351,22 +351,36 @@ def blur_track(source: Path, clip: Clip, media: Media, fmt: Format, blur: Blur,
     def even(value: float, limit: int) -> int:
         return int(min(max(value, 0), limit)) // 2 * 2
 
-    if not blur.follow:
-        w, h = max(even(blur.w * wide, wide), 8), max(even(blur.h * tall, tall), 8)
-        x, y = even(blur.x * wide, wide - w), even(blur.y * tall, tall - h)
-        return {"box": [x, y, w, h], "moves": False, "lost": []}
-    # On disk, not in memory: five minutes are over 2 GB.
-    raw = commands.with_name(f"part-{commands.stem}.gray")
-    video = _decode(source, clip, media, fmt, raw)
-    raw.unlink()  # the open map keeps it until we are done
-    start = min(int((blur.at - clip.start_in) / clip.rate), len(video) - 1)
-    found = follow(video, start, (blur.x, blur.y, blur.w, blur.h))
+    full = clip.model_copy(update={"lead": 0, "tail": 0})
+    count = full.frames
+
+    def place(source_frame: int) -> int:
+        return min(max(int((source_frame - clip.start_in) / clip.rate), 0), count - 1)
+
+    first = 0 if blur.first is None else place(blur.first)
+    end = count if blur.last is None else place(blur.last) + 1
+    if blur.follow:
+        # On disk, not in memory: five minutes are over 2 GB.
+        raw = commands.with_name(f"part-{commands.stem}.gray")
+        video = _decode(source, clip, media, fmt, raw)[first:end]
+        raw.unlink()  # the open map keeps it until we are done
+        start = min(max(place(blur.at) - first, 0), len(video) - 1)
+        found = follow(video, start, (blur.x, blur.y, blur.w, blur.h))
+    else:
+        if (first, end) == (0, count):
+            w, h = max(even(blur.w * wide, wide), 8), max(even(blur.h * tall, tall), 8)
+            x, y = even(blur.x * wide, wide - w), even(blur.y * tall, tall - h)
+            return {"box": [x, y, w, h], "moves": False, "lost": []}
+        found = Path2D(np.full(end - first, blur.x), np.full(end - first, blur.y),
+                       (blur.w, blur.h), [])  # fmt: skip
     w, h = max(even(found.size[0] * wide, wide), 8), max(even(found.size[1] * tall, tall), 8)
     lines, last = [], None
-    for frame in range(len(video)):
+    for frame in range(count):
         # The box may leave the picture. What fills it must come from inside.
-        x = int(min(max(found.left[frame] * wide, -w), wide)) // 2 * 2
-        y = int(min(max(found.top[frame] * tall, -h), tall)) // 2 * 2
+        x, y = -w, 0
+        if 0 <= (n := frame - first) < len(found.left):
+            x = int(min(max(found.left[n] * wide, -w), wide)) // 2 * 2
+            y = int(min(max(found.top[n] * tall, -h), tall)) // 2 * 2
         if (x, y) != last:
             at = float(max(Fraction(frame) - Fraction(1, 2), Fraction(0)) / fmt.rate)
             inside = even(x, wide - w), even(y, tall - h)
@@ -375,4 +389,5 @@ def blur_track(source: Path, clip: Clip, media: Media, fmt: Format, blur: Blur,
             last = (x, y)
     commands.write_text("\n".join(lines) + "\n")
     x, y = even(found.left[0] * wide, wide - w), even(found.top[0] * tall, tall - h)
-    return {"box": [x, y, w, h], "moves": True, "lost": found.lost}
+    lost = [(a + first, b + first) for a, b in found.lost]
+    return {"box": [x, y, w, h], "moves": True, "lost": lost}
