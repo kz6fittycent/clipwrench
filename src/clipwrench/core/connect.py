@@ -44,7 +44,7 @@ def apps() -> list[App]:
         App("claude-desktop", "Claude Desktop",
             "Put this in ~/.config/Claude/claude_desktop_config.json. If the file already has "
             f'"mcpServers", add only the "{APP_NAME}" part to it:',
-            servers, "Then quit Claude Desktop completely and open it again.", False),
+            servers, "Then quit Claude Desktop completely and open it again.", True),
         App("cursor", "Cursor",
             'Put this in ~/.cursor/mcp.json. If the file already has "mcpServers", add only the '
             f'"{APP_NAME}" part to it:', servers, "Then restart Cursor.", False),
