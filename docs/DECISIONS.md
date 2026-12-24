@@ -6,7 +6,7 @@
 - **2026-12-23, ffmpeg n9.1 from source**, not Ubuntu's package: fewer libraries, network protocols
   compiled out, no "nonfree" parts. nv-codec-headers 13.0 (driver 570+) rather than 13.1 (driver 610+).
 - **2026-12-23, PyAV removed** with a uv override. It would load a second libav into our process.
-- **2026-12-23, OpenCV's PyPI wheel will not be used**, for the same reason. It will be built in the snap when tracking needs it.
+- **2026-12-23, OpenCV's PyPI wheel will not be used**, for the same reason.
 - **2026-12-23, MCP SDK pinned to 2.4.1.** One server answers both protocol revisions. It has no Tasks
   extension, so the plain job tools are the only interface for now.
 - **2026-12-23, no background service.** snapd already runs the worker in its own scope, so it
@@ -18,12 +18,9 @@
   rounded from the timeline origin, so there are no gaps and no drift at 29.97 fps.
 - **2026-12-23, damaged footage warns instead of failing.** ffmpeg freezes the picture over corrupt data and
   reports success. The job result names the clip; the user may still want it.
-- **2026-12-23, HDR sources are refused for now**, rather than rendered with wrong colors.
 - **2026-12-23, one heavy job at a time.** Others wait as "queued". A job that crashes three times is not
   restarted by itself.
 - **2026-12-23, ffmpeg dies with its worker** (parent-death signal), after a test showed it did not.
-- **2026-12-23, HDR is planned both ways**: HDR footage to an SDR video, and HDR footage to
-  an HDR video (10-bit HEVC, HLG or PQ). Until then HDR sources are refused with a clear message.
 - **2026-12-23, judging cuts.** Whisper leaves out small dangling words after a join even when they are plainly there,
   so it can't be the only judge of a cut. wav2vec2 checks whether the sound a cut throws away contains letters. The
   planned `review` tool must use both.
@@ -31,7 +28,7 @@
   result or a job ID. One heavy job at a time; measuring sound has its own lane so it never waits behind a render.
 - **2026-12-23, speech models** (581 MB) are pinned by revision and checksum, and downloaded only when a call says
   `allow_download=true`; the refusal before that states the size.
-- **2026-12-23, scene changes use ffmpeg's scdet**, so OpenCV waits until something needs it for tracking.
+- **2026-12-23, scene changes use ffmpeg's scdet**, so OpenCV isn't needed for them.
 - **2026-12-23, HTTP mode** always needs a token, checks Host and Origin, and refuses other machines without `--lan`.
 - **2026-12-23, conformance.** Scenarios built around special test tools are not run. Two checks inside
   `server-stateless` need the tool `test_missing_capability` and are the only failures `tests/conformance.sh` allows.
@@ -41,3 +38,19 @@
   to 12 pieces where `tight` gave 23 to 28. `timeline_edit` warns when a clip starts or stops inside a sentence.
 - **2026-12-23, Whisper is shown a punctuated example with every window** (English). Without it, it sometimes wrote half a
   minute without a full stop, which left no sentence to cut at. It now leaves some stutters out of the text.
+- **2026-12-23, titles are drawn by us with Pillow**, as transparent pictures, never by ffmpeg's text filters. Colons,
+  quotes and line breaks can't break anything because no text meets a filter. Letters no bundled font has are refused
+  by name instead of becoming boxes. The Noto fonts cost about 32 MB unpacked, most of it Chinese, Japanese and Korean.
+- **2026-12-23, one filter graph makes every picture.** Renders, previews and timeline stills all use
+  `render_plan.picture_graph`, and a test compares them. Stills leave out stabilizing, which needs the whole clip.
+- **2026-12-23, the mix is computed on samples in our worker**, not in a filter graph. Speech is brought to -15 LUFS
+  (at most 18 dB up), music gain is relative to that, and ducking starts before the words do. Loudness is always
+  measured in stereo on the delivered file; a mono mix reads about 3 dB low.
+- **2026-12-23, HDR both ways.** SDR is the default even for HDR footage, because it looks right everywhere. HDR output is
+  10-bit HEVC in HLG or PQ. SDR white sits at 203 nits (ITU-R BT.2408), titles too. Dolby Vision metadata is dropped.
+- **2026-12-23, blur tracking is template matching in numpy**, not OpenCV. Building OpenCV without FFmpeg would add a long
+  build and about 60 MB for one function. It handles camera motion and slow size changes. When it loses the thing it says
+  so, and the user can add another box. Look at OpenCV again if real footage defeats it.
+- **2026-12-23, `review` judges the finished file, not the plan.** It redraws each title and compares pixels, measures the
+  sound, and listens at the cuts with Whisper and wav2vec2. Whisper alone only gives a "check", never a "problem".
+- **2026-12-23, the tool list may use 26,500 characters** (about 6,500 tokens). `timeline_edit` is a third of that.

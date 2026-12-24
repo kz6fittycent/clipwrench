@@ -2,16 +2,21 @@
 
 **A video editor for Linux that your AI drives.** Put footage in a folder, connect an AI that speaks
 [MCP](https://modelcontextprotocol.io), and say what you want. It looks at the pictures, reads what is said, cuts,
-adds music, renders, and hands you a finished file. You can stay in the terminal the whole time.
+adds titles and music, renders, checks its own work, and hands you a finished file. You can stay in the terminal the
+whole time.
 
-> **Early days.** Not in the Snap Store yet, so you have to build it yourself. Cutting, music and rendering work.
-> Titles, captions, thumbnails, color, HDR, the terminal interface and the automatic self-review do not exist yet.
+> **Early days.** Not in the Snap Store yet, so you have to build it yourself. The editing tools work. The terminal
+> interface does not exist yet.
 
 ## What it does well
 
 - **Renders outlive the chat.** Close the AI, or let it crash: the render carries on, and any new session can ask
   about it. If the render itself is interrupted, finished parts are reused.
 - **It doesn't cut people off.** Speech is cut between whole sentences, in real silence. Pausing to think is fine.
+- **It checks its own work.** After rendering it listens at every cut and looks at every title, and it measures loudness,
+  black frames and music balance.
+- **The whole job.** Titles, dissolves, zoom, color, stabilizing, blurs that follow a license plate, captions, chapters,
+  thumbnails, vertical video, HDR, and export to Shotcut, Kdenlive or OpenTimelineIO.
 - **Originals are never touched.** Results go in the project's `output` folder.
 - **Private.** Speech recognition runs on your computer. No telemetry. Your AI service does see the stills and
   transcripts it asks for.
