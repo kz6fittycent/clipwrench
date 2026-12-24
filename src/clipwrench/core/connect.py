@@ -34,7 +34,7 @@ def apps() -> list[App]:
     servers = json.dumps({"mcpServers": {APP_NAME: entry}}, indent=2)
     return [
         App("claude", "Claude Code", paste,
-            f"claude mcp add --scope user {APP_NAME} -- {line}", "Then start: claude", False),
+            f"claude mcp add --scope user {APP_NAME} -- {line}", "Then start: claude", True),
         App("codex", "Codex", paste,
             f"codex mcp add {APP_NAME} -- {line}", "Then start: codex", False),
         App("gemini", "Gemini CLI", paste,
