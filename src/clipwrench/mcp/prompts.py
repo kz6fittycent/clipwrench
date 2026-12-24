@@ -15,16 +15,17 @@ def edit_video(project: str, wishes: str = "") -> str:
 def make_short(project: str, topic: str = "", seconds: int = 45) -> str:
     """Pull one strong moment out of the footage as a vertical video."""
     return (f"{GUIDE}\n\n---\n\nMake one vertical short of about {seconds} seconds from the "
-            f"footage in '{project}'. Topic: {topic or 'the strongest single moment'}. A vertical "
-            "video needs its own project at 1080x1920. This version fits the whole picture inside "
-            "it with bars and can't crop yet; tell the user so before you render.")  # fmt: skip
+            f"footage in '{project}'. Topic: {topic or 'the strongest single moment'}. Render "
+            "it with the preset 'vertical', which fills the tall frame by cutting off the sides: "
+            "first use adjust_clip with zoom to keep the subject in view, and check a preview. "
+            "Open with the hook in the first second.")  # fmt: skip
 
 
 @server.prompt(title="Fix the sound")
 def fix_audio(project: str) -> str:
     """Even out loudness and tidy up speech."""
     return (f"{GUIDE}\n\n---\n\nImprove the sound of the timeline in '{project}'. Measure every "
-            "clip and music track with analyze_audio, use set_gain so that speech sits near -14 to "
-            "-16 LUFS and music about 20 dB below it, and remove dead air of several seconds. "
-            "Render, then "
-            "report the numbers before and after.")  # fmt: skip
+            "clip and music track with analyze_audio. Speech is brought to -15 LUFS by itself; "
+            "use set_gain to even out clips that are quieter or louder than the rest, keep music "
+            "about 20 dB under speech, and remove dead air of several seconds. Render, call "
+            "review, and report the numbers before and after.")  # fmt: skip

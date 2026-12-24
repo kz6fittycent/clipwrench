@@ -138,6 +138,17 @@ class Aligner:
         return [(start + hits[n][0] * length, start + (hits[n][1] + 1) * length, word[2])
                 if n in hits else None for n, word in enumerate(words)]  # fmt: skip
 
+    def letters_in(self, audio: Samples) -> str:
+        """The letters plainly heard in a short sound, with no idea what they should be."""
+        if len(audio) < SPEECH_RATE // 10:
+            return ""
+        piece = (audio - audio.mean()) / (audio.std() + 1e-7)
+        logits: Any = self.session.run(None, {self.input: piece[None].astype(np.float32)})[0]
+        best = logits[0].argmax(-1)
+        names = {number: letter for letter, number in self.vocab.items() if len(letter) == 1}
+        kept = [int(n) for i, n in enumerate(best) if i == 0 or n != best[i - 1]]
+        return "".join(names.get(n, "") for n in kept).replace("|", "")
+
     def align(self, audio: Samples, words: list[Timed],
               progress: Callable[[float], None]) -> list[Timed]:  # fmt: skip
         found: list[Timed | None] = []

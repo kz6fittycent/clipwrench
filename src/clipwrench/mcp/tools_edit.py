@@ -39,6 +39,10 @@ def timeline_get(
         }  # fmt: skip
         if clip.gain_db:
             entry["gain_db"] = clip.gain_db
+        look = {"zoom", "color", "stabilize", "blur", "fade_in", "fade_out", "dissolve"}
+        entry.update(clip.model_dump(include=look, exclude_defaults=True))
+        if clip.rate != 1:
+            entry["speed"] = round(float(clip.rate), 3)
         says = speech.says(clip)
         if says is not None:
             entry["says"] = says if len(says) <= 400 else f"{says[:200]} [...] {says[-180:]}"
@@ -49,6 +53,8 @@ def timeline_get(
         **_summary(t), "pacing": t.pacing, "video": clips,
         "next_offset": offset + limit if offset + limit < len(t.video) else None,
         "music": [m.model_dump(mode="json") for m in t.music],
+        "titles": [m.model_dump(exclude={"lead", "tail"}) for m in t.titles],
+        "loudness": t.loudness, "hdr": t.format.hdr,
         "markers": [m.model_dump() for m in t.markers],
         "problems": t.problems(), "note": UNTRUSTED,
     }  # fmt: skip
@@ -63,14 +69,17 @@ def timeline_edit(
     """Apply edits in order, as one step: either all of them work or nothing changes.
 
     Positions are whole frames at the project rate. Use in and out from transcript_read for clips
-    with speech. Music starts at -20 dB, which suits speech above it. Every batch can be undone.
+    with speech. Music gain is relative to the speech; -20 suits most. Every batch can be undone.
     """
     p = Project.open(project)
     before = p.timeline()
     after = p.edit(expected_revision, edits)
-    old = {c.id for c in before.video} | {m.id for m in before.music}
+    old = (
+        {c.id for c in before.video} | {m.id for m in before.music} | {m.id for m in before.titles}
+    )
     new = [c.id for c in after.video if c.id not in old]
     new += [m.id for m in after.music if m.id not in old]
+    new += [m.id for m in after.titles if m.id not in old]
     speech = Speech(p, after)
     warnings = []
     for index in range(len(after.video)):

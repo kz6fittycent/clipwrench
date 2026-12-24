@@ -7,9 +7,27 @@ from pydantic import Field
 
 from clipwrench.core import jobs
 from clipwrench.core.errors import UserError
+from clipwrench.core.pictures import Shot, contact_sheet
 from clipwrench.core.project import Project
-from clipwrench.core.renders import start_render
-from clipwrench.mcp.app import ADDS, CANCELS, GUIDE, READS, ProjectId, WaitSeconds, tool, wait_for
+from clipwrench.core.renders import (
+    Preset,
+    made_file,
+    rendered_timeline,
+    start_render,
+    start_review,
+)
+from clipwrench.mcp.app import (
+    ADDS,
+    CANCELS,
+    GUIDE,
+    READS,
+    UNTRUSTED,
+    ProjectId,
+    WaitSeconds,
+    tool,
+    wait_for,
+)
+from clipwrench.mcp.sdk import Image
 
 FileName = Annotated[
     str, Field(max_length=150, description="Ends in .mp4; the project's name if empty")
@@ -29,13 +47,62 @@ def _report(job: dict[str, Any]) -> dict[str, Any]:
 
 
 @tool(ADDS)
-def render_start(project: ProjectId, file_name: FileName = "") -> dict[str, Any]:
+def render_start(
+    project: ProjectId,
+    file_name: FileName = "",
+    preset: Annotated[
+        Preset, Field(description="source keeps the project's size; vertical cuts off the sides")
+    ] = "source",
+) -> dict[str, Any]:
     """Render the finished video at full quality. Returns a job ID at once.
 
-    The render keeps going even if this conversation ends. Follow it with job_status.
+    The render keeps going even if this conversation ends. Follow it with job_status, then call
+    review. The frame rate is always the project's.
     """
     p = Project.open(project)
-    return _report(wait_for(start_render(p, file_name or None), 1))
+    return _report(wait_for(start_render(p, file_name or None, preset=preset), 1))
+
+
+@tool(ADDS)
+def review(
+    project: ProjectId,
+    file: Annotated[
+        str, Field(description="Such as output/x.mp4; the newest render if empty")
+    ] = "",
+    wait: WaitSeconds = 30,
+) -> list:  # type: ignore[type-arg]  # pictures stay out of structured content
+    """Check a finished file before you hand it over: words clipped at cuts, titles, black or
+    frozen picture, loudness, peaks, music balance and sync. Also shows both sides of every cut
+    and every title. Fix each problem, look at each thing to check, then render and review again."""
+    p = Project.open(project)
+    name = file.removeprefix("output/")
+    if not name:
+        finished = [f for f in p.output.glob("*.mp4") if not f.name.startswith(".")]
+        if not finished:
+            raise UserError("There is no finished file.", "Call render_start first.")
+        name = max(finished, key=lambda f: f.stat().st_mtime).name
+    made = made_file(p, name)
+    job = _report(wait_for(start_review(p, name), wait))
+    if job["status"] != "done":
+        return [json.dumps({**job, "next": job.get("next", "Call this again for the result.")})]
+    report = job["result"]
+    if made["revision"] != p.timeline().revision:
+        report["warning"] = "The timeline has changed since this file was rendered."
+    t = rendered_timeline(p, made)
+    starts = t.starts()
+    moments = [n for at in starts[1:] for n in (at - 1, at)]
+    moments += [min(m.start + (m.frames - m.lead - m.tail) // 2, t.frames - 1) for m in t.titles]
+    moments = sorted(set(moments)) or [t.frames // 2]
+    answer: list[Any] = [json.dumps({**report, "note": UNTRUSTED}, ensure_ascii=False)]
+    for at in range(0, min(len(moments), 90), 30):
+        part = moments[at : at + 30]
+        shots = [Shot(p.output / name, n, f"{t.timecode(n).partition('+')[0]}  f{n}", t.format.hdr)
+                 for n in part]  # fmt: skip
+        sheet = contact_sheet(shots, t.format.rate, (t.format.width, t.format.height))
+        answer += [f"Cuts and titles, at frames {part}", Image(data=sheet, format="jpeg")]
+    if len(moments) > 90:
+        answer.append(f"{len(moments) - 90} more moments not shown. Use view_contact_sheet.")
+    return answer
 
 
 @tool(ADDS)

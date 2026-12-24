@@ -127,7 +127,7 @@ def seek_and_rate(clip: Clip, fmt: Format, first: int) -> tuple[tuple[str, ...],
         # Seek half a frame early so rounding can never drop the first frame, then shift back.
         half = min(1 / (2 * fmt.rate), at)
         seek = ("-ss", _seconds(at - half))
-        filters.append(f"setpts=PTS-{_seconds(half)}/TB")
+        filters.append(f"setpts=round(PTS-{_seconds(half)}/TB)")
     if clip.rate != 1:
         filters.append(f"setpts=PTS*{clip.rate.denominator}/{clip.rate.numerator}")
     filters.append(f"fps=fps={rate}:start_time=0:round=near")
@@ -173,7 +173,7 @@ def picture_graph(
     seek, filters = seek_and_rate(clip, fmt, clip.lead)
     inputs = [*seek, "-i", str(sources[clip.media])]
     if clip.lead:
-        filters.append(f"setpts=PTS+{_seconds(clip.lead / fmt.rate)}/TB")
+        filters.append(f"setpts=round(PTS+{_seconds(clip.lead / fmt.rate)}/TB)")
     graph = [f"[0:v:0]{','.join(filters)}[timed]"]
     label = _blurred(graph, "timed", prepared.tracks)
     look = to_project_colors(media, fmt)
@@ -203,7 +203,7 @@ def picture_graph(
                     *_shape(before, old, fmt), "setsar=1",
                     *(_color(before.color) if before.color else []),
                     f"format={deep.replace('yuv', 'yuva')}",
-                    f"setpts=PTS+{_seconds(clip.lead / fmt.rate)}/TB",
+                    f"setpts=round(PTS+{_seconds(clip.lead / fmt.rate)}/TB)",
                     f"fade=t=out:st=0:d={seconds(clip.dissolve):.6f}:alpha=1"]  # fmt: skip
         graph.append(f"[{number}:v:0]{','.join(filters)}[old]")
         graph.append(f"[{label}][old]overlay=0:0:eof_action=pass:format={_OVERLAY[deep]}[mixed]")
@@ -230,7 +230,7 @@ def picture_graph(
             f"[{number}:v:0]format=rgba,{dim}trim=start_frame={skip}:end_frame={title.frames},"
             f"{fades}scale=out_color_matrix={matrix}:out_range=tv,"
             f"format={deep.replace('yuv', 'yuva')},"
-            f"setpts=PTS+({seconds(first):.6f})/TB[title{number}]"
+            f"setpts=round(PTS+({seconds(first):.6f})/TB)[title{number}]"
         )
         half = seconds(Fraction(1, 2))
         window = _enable(seconds(visible[0]) - half, seconds(visible[1]) - half)
@@ -245,7 +245,7 @@ def picture_graph(
         start = seconds(clip.whole - clip.fade_out)
         ending.append(f"fade=t=out:st={start:.6f}:d={seconds(clip.fade_out):.6f}")
     if clip.lead:
-        ending.append(f"setpts=PTS-{_seconds(clip.lead / fmt.rate)}/TB")
+        ending.append(f"setpts=round(PTS-{_seconds(clip.lead / fmt.rate)}/TB)")
     graph.append(f"[{label}]{','.join(ending or ['null'])}[out]")
     return inputs, ";".join(graph), "[out]"
 

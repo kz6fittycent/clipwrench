@@ -1,12 +1,32 @@
 """Asking for a render. The worker does it."""
 
+import json
 import re
+from pathlib import Path
+from typing import Any, Literal
 
 from clipwrench.core import jobs
 from clipwrench.core.errors import UserError
-from clipwrench.core.project import Project
+from clipwrench.core.probe import fingerprint
+from clipwrench.core.project import Project, write_atomic
+from clipwrench.core.timeline import Timeline, Zoom
 
 PREVIEW_HEIGHT = 360
+Preset = Literal["source", "4k", "1080p", "vertical"]
+SIZES: dict[str, tuple[int, int]] = {"4k": (3840, 2160), "1080p": (1920, 1080),
+                                     "vertical": (1080, 1920)}  # fmt: skip
+
+
+def resized(timeline: Timeline, preset: Preset) -> Timeline:
+    """The timeline at another size. Vertical fills the tall frame by cutting off the sides."""
+    if preset == "source":
+        return timeline
+    changed = timeline.model_copy(deep=True)
+    changed.format.width, changed.format.height = SIZES[preset]
+    if preset == "vertical":
+        for clip in changed.video:
+            clip.zoom = (clip.zoom or Zoom(scale=1)).model_copy(update={"fill": True})
+    return changed
 
 
 def start_render(
@@ -14,6 +34,7 @@ def start_render(
     output_name: str | None = None,
     preview: bool = False,
     span: tuple[int, int] | None = None,
+    preset: Preset = "source",
 ) -> str:
     """Queue the current revision, or part of it, and return the job ID at once."""
     timeline = project.timeline()
@@ -27,5 +48,51 @@ def start_render(
         raise UserError(f"'{name}' can't be used as a file name.", "Use a plain name with .mp4.")
     params = {"project": project.id, "revision": timeline.revision,
               "output": f"previews/{name}" if preview else name,
-              "preview": preview, "span": list(span) if span else None}  # fmt: skip
+              "preview": preview, "span": list(span) if span else None,
+              "preset": preset}  # fmt: skip
     return jobs.submit("render", params, project.id)
+
+
+def _note(project: Project, output: str) -> Path:
+    return project.work / "renders" / f"{output.replace('/', '-')}.json"
+
+
+def remember(project: Project, output: str, about: dict[str, Any]) -> None:
+    """Keep what a finished file was made from, so that it can be checked later."""
+    note = _note(project, output)
+    note.parent.mkdir(parents=True, exist_ok=True)
+    mark = fingerprint(project.output / output)
+    write_atomic(note, json.dumps({**about, "fingerprint": mark}))
+
+
+def made_file(project: Project, output: str) -> dict[str, Any]:
+    note, file = _note(project, output), project.output / output
+    if not note.exists() or not file.exists():
+        raise UserError(f"output/{output} was not made by this version.", "Render it first.")
+    made: dict[str, Any] = json.loads(note.read_text())
+    if made["fingerprint"] != fingerprint(file):
+        raise UserError(f"output/{output} was changed after it was rendered.", "Render it again.")
+    return made
+
+
+def shrunk(timeline: Timeline) -> Timeline:
+    """The same timeline at preview size."""
+    shape = timeline.format
+    height = min(PREVIEW_HEIGHT, shape.height)
+    width = round(shape.width * height / shape.height / 2) * 2
+    small = shape.model_copy(update={"width": width, "height": height})
+    return timeline.model_copy(update={"format": small})
+
+
+def rendered_timeline(project: Project, made: dict[str, Any]) -> Timeline:
+    timeline = project.revision(made["revision"])
+    if made["span"]:
+        timeline = timeline.slice(*made["span"])
+    timeline = resized(timeline, made.get("preset", "source"))
+    return shrunk(timeline) if made["preview"] else timeline
+
+
+def start_review(project: Project, output: str) -> str:
+    made = made_file(project, output)
+    params = {"project": project.id, "output": output, "fingerprint": made["fingerprint"]}
+    return jobs.submit("review", params, project.id)

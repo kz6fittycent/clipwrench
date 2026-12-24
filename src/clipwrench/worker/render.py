@@ -15,7 +15,7 @@ from clipwrench.core.errors import UserError
 from clipwrench.core.probe import fingerprint
 from clipwrench.core.project import Project, write_atomic
 from clipwrench.core.render_plan import Piece, Prepared
-from clipwrench.core.renders import PREVIEW_HEIGHT
+from clipwrench.core.renders import Preset, remember, resized, shrunk
 from clipwrench.core.timeline import Timeline
 from clipwrench.core.titles import Drawn
 from clipwrench.worker.mix import measure, raw_input
@@ -227,7 +227,7 @@ def _drive(timeline: Timeline, mixed: Path, expected: float | None, ctx: _Contex
     return drive
 
 
-def _verify(path: Path, timeline: Timeline) -> dict[str, Any]:
+def verify(path: Path, timeline: Timeline) -> dict[str, Any]:
     """Trust the file, not the exit code."""
     fmt = timeline.format
     times, clock = packet_times(path)
@@ -251,15 +251,14 @@ def _verify(path: Path, timeline: Timeline) -> dict[str, Any]:
 
 def render(project: Project, revision: int, output_name: str, log: Path,
            progress: Callable[[float], None], preview: bool = False,
-           span: tuple[int, int] | None = None) -> dict[str, Any]:  # fmt: skip
+           span: tuple[int, int] | None = None, preset: Preset = "source",
+           ) -> dict[str, Any]:  # fmt: skip
     timeline = project.revision(revision)
     if span:
         timeline = timeline.slice(*span)
+    timeline = resized(timeline, preset)
     if preview:
-        shape = timeline.format
-        height = min(PREVIEW_HEIGHT, shape.height)
-        width = round(shape.width * height / shape.height / 2) * 2
-        timeline.format = shape.model_copy(update={"width": width, "height": height})
+        timeline = shrunk(timeline)
     if not timeline.video:
         raise UserError("The timeline has no clips.", "Insert at least one clip first.")
     if problems := timeline.problems():
@@ -312,7 +311,7 @@ def render(project: Project, revision: int, output_name: str, log: Path,
             command = render_plan.join_command(
                 timeline, list_file.name, mixed.name, drive, limit)  # fmt: skip
             run_ffmpeg((*command, str(part.absolute())), log, cache)
-            checked = _verify(part, timeline)
+            checked = verify(part, timeline)
             sound = measure(("-i", str(part.absolute())), log, cache)
             peak = sound["true_peak_dbtp"]
             if peak is None or peak <= -1.0 or limit < -6:
@@ -327,9 +326,13 @@ def render(project: Project, revision: int, output_name: str, log: Path,
         (cache / "part-speech.f32").unlink(missing_ok=True)
         mixed.unlink(missing_ok=True)
     _finish(part, final)
+    levels = {**sound, **balance}
+    remember(project, output_name, {"revision": revision, "span": list(span) if span else None,
+                                    "preview": preview, "preset": preset,
+                                    "sound": levels})  # fmt: skip
     return {
         "output": str(final), "revision": revision, "encoder": encoder.name,
         "encoders_failed": failed, "pieces_rendered": ctx.made, "pieces_reused": ctx.reused,
-        "warnings": ctx.warnings, "sound": {**sound, **balance},
+        "warnings": ctx.warnings, "sound": levels,
         **checked,
     }  # fmt: skip

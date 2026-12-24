@@ -9,13 +9,20 @@ from typing import TYPE_CHECKING, Any
 
 from clipwrench.core import jobs
 from clipwrench.core.paths import state_dir
-from clipwrench.mcp import prompts, tools_deliver, tools_edit, tools_listen, tools_look
+from clipwrench.mcp import (
+    prompts,
+    tools_deliver,
+    tools_edit,
+    tools_listen,
+    tools_look,
+    tools_publish,
+)
 from clipwrench.mcp.app import server
 
 if TYPE_CHECKING:
     from starlette.types import ASGIApp, Receive, Scope, Send
 
-__all__ = ["prompts", "tools_deliver", "tools_edit", "tools_listen", "tools_look"]
+__all__ = ["prompts", "tools_deliver", "tools_edit", "tools_listen", "tools_look", "tools_publish"]
 
 DEFAULT_PORT = 8765
 

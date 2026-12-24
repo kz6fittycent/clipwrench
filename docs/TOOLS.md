@@ -13,6 +13,15 @@ Measure a file's loudness and true peak, and for music its tempo and whether it 
 - `check_vocals`: boolean, default `False`. For music: does it contain singing?
 - `wait`: integer (0 to 40), default `30`. Wait this long for the job before answering
 
+## captions_export
+
+Write captions of the timeline as SRT and VTT, and a chapter list from its markers. They match the current timeline, so do this after the last edit. Read the captions for wrong names and terms: they come from speech recognition.
+
+*Makes changes.*
+
+- `project`: string, required. Project ID, from project_list
+- `file_name`: string, default `''`.
+
 ## find_scenes
 
 Find where the picture changes abruptly inside a file. Useful for footage that was already edited or for screen recordings; a single phone take normally has none.
@@ -101,6 +110,16 @@ Make a project, or adopt a folder the user already filled with footage. Leave si
 - `fps_numerator`: integer, default `None`.
 - `fps_denominator`: integer, default `1`.
 
+## project_export
+
+Save the timeline for a manual editor. It points at the original files. Cuts, gains and music carry over; the result lists what does not.
+
+*Makes changes.*
+
+- `project`: string, required. Project ID, from project_list
+- `format`: `mlt` or `otio`, default `'mlt'`. mlt for Shotcut and Kdenlive
+- `file_name`: string, default `''`.
+
 ## project_list
 
 List projects, and folders of footage that are not projects yet. Start here.
@@ -118,16 +137,39 @@ Pick up a project: its format, length, media, finished files and recent jobs.
 
 ## render_start
 
-Render the finished video at full quality. Returns a job ID at once. The render keeps going even if this conversation ends. Follow it with job_status.
+Render the finished video at full quality. Returns a job ID at once. The render keeps going even if this conversation ends. Follow it with job_status, then call review. The frame rate is always the project's.
 
 *Makes changes.*
 
 - `project`: string, required. Project ID, from project_list
 - `file_name`: string, default `''`. Ends in .mp4; the project's name if empty
+- `preset`: `source` or `4k` or `1080p` or `vertical`, default `'source'`. source keeps the project's size; vertical cuts off the sides
+
+## review
+
+Check a finished file before you hand it over: words clipped at cuts, titles, black or frozen picture, loudness, peaks, music balance and sync. Also shows both sides of every cut and every title. Fix each problem, look at each thing to check, then render and review again.
+
+*Makes changes.*
+
+- `project`: string, required. Project ID, from project_list
+- `file`: string, default `''`. Such as output/x.mp4; the newest render if empty
+- `wait`: integer (0 to 40), default `30`. Wait this long for the job before answering
+
+## thumbnail_create
+
+Make a thumbnail from one frame, with large text if wanted. It comes back with what is said around that moment: read it, to be sure this shows the real result and not a failed attempt.
+
+*Makes changes.*
+
+- `project`: string, required. Project ID, from project_list
+- `frame`: integer, required.
+- `source`: string, default `'timeline'`. 'timeline' or a media ID
+- `lines`: list of string, default `[]`. Large text, up to about 4 words a line
+- `file_name`: string, default `''`.
 
 ## timeline_edit
 
-Apply edits in order, as one step: either all of them work or nothing changes. Positions are whole frames at the project rate. Use in and out from transcript_read for clips with speech. Music starts at -20 dB, which suits speech above it. Every batch can be undone.
+Apply edits in order, as one step: either all of them work or nothing changes. Positions are whole frames at the project rate. Use in and out from transcript_read for clips with speech. Music gain is relative to the speech; -20 suits most. Every batch can be undone.
 
 *Makes changes.*
 

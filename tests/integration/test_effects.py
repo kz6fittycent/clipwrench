@@ -95,7 +95,7 @@ def test_line_breaks_and_unknown_letters_are_refused(home: Path) -> None:
 
 
 def test_stills_show_what_will_be_rendered(home: Path) -> None:
-    project = project_with(picture(f"testsrc2=s={W}x{H}:r=30", home / "a.mp4"),
+    project = project_with(picture(f"testsrc2=s={W}x{H}:r=30,hue=s=0.3", home / "a.mp4"),
                            picture(f"mandelbrot=s={W}x{H}:r=30", home / "b.mp4"))  # fmt: skip
     edit(
         project,
@@ -216,10 +216,10 @@ def write_sound(path: Path, left: np.ndarray, right: np.ndarray | None = None) -
 
 
 def talk(seconds: int, level: float) -> np.ndarray:
-    """Speech-like noise: two seconds of syllables, two seconds of quiet."""
+    """Speech-like noise: two seconds of syllables, three seconds of quiet."""
     t = np.arange(seconds * RATE) / RATE
     noise = np.random.default_rng(1).normal(0, 1, len(t))
-    return noise * level * (0.3 + 0.7 * np.abs(np.sin(9 * t))) * (t % 4 < 2) + noise * level / 300
+    return noise * level * (0.3 + 0.7 * np.abs(np.sin(9 * t))) * (t % 5 < 2) + noise * level / 300
 
 
 def test_loudness_ducking_and_peaks(home: Path) -> None:
@@ -263,7 +263,7 @@ def test_loudness_ducking_and_peaks(home: Path) -> None:
         part = np.s_[int(a * RATE) : int(b * RATE)]
         return 20 * np.log10(abs(2 * np.mean(left[part] * tone[part])) + 1e-9)
 
-    quiet, talking = music(7.0, 7.6), music(5.0, 5.6)
+    quiet, talking = music(8.8, 9.5), music(5.5, 6.5)
     assert quiet - talking == pytest.approx(10, abs=2)
 
 

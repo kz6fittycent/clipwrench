@@ -38,9 +38,14 @@ def _run(job: dict[str, Any]) -> dict[str, Any]:
         span = params.get("span")
         part = (span[0], span[1]) if span else None
         preview = params.get("preview", False)
-        return render(project, params["revision"], params["output"], log, progress, preview, part)
+        return render(project, params["revision"], params["output"], log, progress, preview, part,
+                      params.get("preset", "source"))  # fmt: skip
     if job["kind"] in ("sound", "scenes", "transcript", "vocals"):
         return analyze(job["kind"], project, params, log, progress)
+    if job["kind"] == "review":
+        from clipwrench.worker.review import review
+
+        return review(project, params["output"], log, progress)
     raise UserError(f"Unknown kind of job '{job['kind']}'.", "Update the app.")
 
 
