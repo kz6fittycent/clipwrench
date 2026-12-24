@@ -308,6 +308,50 @@ def test_blur_slides_out_with_what_it_hides() -> None:
             assert (low <= y and high >= min(y + 16, 270)) or n in unsure, (n, y, low, high)
 
 
+def test_blur_stays_on_a_thing_that_a_turning_camera_leaves() -> None:
+    """The camera turns and comes closer while it swings away. Real footage did that, and a box
+    that only copied the shift ran ahead of the plate and uncovered its corner."""
+    from clipwrench.worker.track import follow
+
+    rng = np.random.default_rng(8)
+    coarse = rng.integers(40, 210, (60, 90)).astype(np.uint8)
+    world = np.array(Image.fromarray(coarse).resize((1440, 960), Image.Resampling.BICUBIC), float)
+    world += rng.normal(0, 5, world.shape)
+    corners = np.array([(660, 420), (760, 420), (760, 480), (660, 480)], float)
+    world[420:480, 660:760] = np.kron(rng.integers(0, 2, (6, 10)) * 200.0 + 25, np.ones((10, 10)))
+    picture = Image.fromarray(np.clip(world, 0, 255).astype(np.uint8))
+    video, places = [], []
+    for n in range(50):
+        away = max(n - 10, 0)
+        turn, zoom = 0.016 * away, 1.02**away
+        # Where the middle of the frame looks, and how it is turned.
+        look = np.array([700.0 - 1.5 * away, 440.0 - 6.5 * away])
+        a, b = np.cos(turn) / zoom, np.sin(turn) / zoom
+        video.append(np.asarray(picture.transform(
+            (480, 270), Image.Transform.AFFINE,
+            (a, -b, look[0] - a * 240 + b * 135, b, a, look[1] - b * 240 - a * 135),
+            Image.Resampling.BILINEAR)))  # fmt: skip
+        d = (corners - look) * zoom**2
+        places.append(
+            np.stack([240 + a * d[:, 0] + b * d[:, 1], 135 - b * d[:, 0] + a * d[:, 1]], 1)
+        )
+    x, y = places[5].min(0)
+    w, h = np.ptp(places[5], axis=0)
+    path = follow(np.array(video, np.uint8), 5, (x / 480, y / 270, w / 480, h / 270))
+    left_picture = False
+    for n, place in enumerate(places):
+        # The corners of what is in the picture, along the plate's outline.
+        edge = np.concatenate([np.linspace(place[k], place[(k + 1) % 4], 40) for k in range(4)])
+        edge = edge[((edge >= 0) & (edge < (480, 270))).all(1)]
+        if not len(edge):
+            left_picture = True
+            continue
+        low = np.array([path.left[n] * 480, path.top[n] * 270])
+        high = low + np.array([path.size[0] * 480, path.size[1] * 270])
+        assert (edge >= low - 1).all() and (edge <= high + 1).all(), (n, low, high, edge.min(0))
+    assert left_picture
+
+
 def test_stabilizing_calms_a_shaky_shot(home: Path) -> None:
     shake = "crop=640:360:x='40+14*sin(n*1.7)':y='40+11*cos(n*2.3)'"
     source = f"mandelbrot=s=720x440:r=30:start_scale=2:end_scale=1.99,{shake}"

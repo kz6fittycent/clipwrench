@@ -367,7 +367,7 @@ def known_tracks(
 
 def track_key(timeline: Timeline, index: int, number: int) -> str:
     clip = timeline.video[index]
-    return _key(kind="track", method=6,
+    return _key(kind="track", method=7,
                 source=timeline.media[clip.media].fingerprint, number=number,
                 clip=[clip.start_in, clip.out, clip.speed], fps=timeline.format.fps,
                 blur=clip.blur[number].model_dump())  # fmt: skip

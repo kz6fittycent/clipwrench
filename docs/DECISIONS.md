@@ -75,3 +75,7 @@
   The owner's `/promote <revision> stable done` comment there releases it. A weekly check rebuilds the released version
   when Ubuntu fixes something inside it. No automatic screenshots: there is no terminal to photograph.
 - **2026-12-23, an unknown argument is an error.** The SDK drops it silently, so a render once got another name than asked for.
+- **2026-12-23, a blur follows the camera's turn and zoom too.** Out of sight it copied only the shift, ran ahead of a
+  license plate that was leaving, and uncovered its corner. Its box is now big enough for the part still in the picture.
+- **2026-12-23, made-up lyrics don't count as vocals.** Whisper invents phrases over instrumental music. Four instrumental
+  tracks scored -1.21 or less, or as no speech; nine songs scored -0.96 or more. The limit is -1.1.

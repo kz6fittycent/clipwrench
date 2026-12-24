@@ -15,7 +15,7 @@ if TYPE_CHECKING:
     import numpy as np
 
 Kind = Literal["sound", "scenes", "transcript", "vocals"]
-VERSIONS: dict[Kind, int] = {"sound": 1, "scenes": 1, "transcript": 2, "vocals": 1}
+VERSIONS: dict[Kind, int] = {"sound": 1, "scenes": 1, "transcript": 2, "vocals": 2}
 STEP = 0.005  # seconds per loudness level
 FILLERS = frozenset("um umm uh uhh uhm er erm ah hmm mm mhm".split())
 CLEAN_PAUSE = 0.1  # seconds of quiet that make a boundary safe to cut

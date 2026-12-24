@@ -2,7 +2,7 @@
 
 import json
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from fractions import Fraction
 from pathlib import Path
 from typing import Any
@@ -108,6 +108,19 @@ def _transcript(project: Project, media: Media, source: Path, language: str, log
             "words": [[round(a, 3), round(b, 3), text] for a, b, text in words]}  # fmt: skip
 
 
+def sung(segments: Iterable[Any]) -> list[str]:
+    """The words that were really sung. Over music without a voice the model makes up phrases like
+    "see you in the next video", but only as a last guess it gives a very low score: -1.2 or less,
+    where the faintest real singing we measured had -0.96."""
+    return [
+        w.word.strip()
+        for s in segments
+        if s.no_speech_prob < 0.5 and s.compression_ratio < 2.2 and s.avg_logprob > -1.1
+        for w in s.words or []
+        if w.probability > 0.5
+    ]
+
+
 def _vocals(project: Project, media: Media, source: Path, _variant: str, log: Path,
             progress: Progress) -> dict[str, Any]:  # fmt: skip
     """Listen for words in three places. Real lyrics come out as many confident words."""
@@ -130,9 +143,7 @@ def _vocals(project: Project, media: Media, source: Path, _variant: str, log: Pa
         seconds += len(audio) / sound.SPEECH_RATE
         segments, _ = listener.transcribe(audio, word_timestamps=True, vad_filter=False,
                                           condition_on_previous_text=False)  # fmt: skip
-        for segment in segments:
-            if segment.no_speech_prob < 0.5 and segment.compression_ratio < 2.2:
-                heard += [w.word.strip() for w in segment.words or [] if w.probability > 0.5]
+        heard += sung(segments)
         progress((number + 1) / 3)
     per_minute = len(heard) / max(seconds, 1) * 60
     verdict = "yes" if per_minute > 20 else "maybe" if per_minute > 4 else "no"

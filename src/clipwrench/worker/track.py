@@ -98,10 +98,41 @@ def _peak(low: float, top: float, high: float) -> float:
     return 0.0 if bend >= 0 else float(np.clip(0.5 * (low - high) / bend, -0.5, 0.5))
 
 
-def camera_shift(
-    before: Gray, now: Gray, place: tuple[float, float], reach: int
-) -> tuple[float, float] | None:
+@dataclass(frozen=True)
+class Move:
+    x: float
+    y: float
+    zoom: float = 1.0
+    turn: float = 0.0  # radians
+
+
+def _fit(spots: list[tuple[float, float]], moves: list[tuple[float, float]]) -> Move:
+    """The shift, zoom and turn, seen from the place that the spots are measured from."""
+    middle = Move(float(np.median([m[0] for m in moves])), float(np.median([m[1] for m in moves])))
+    at, to = np.array(spots), np.array(moves)
+    for _ in range(3):
+        if len(at) < 6:
+            return middle
+        one, none = np.ones(len(at)), np.zeros(len(at))
+        rows = np.concatenate([np.stack([one, none, at[:, 0], -at[:, 1]], 1),
+                               np.stack([none, one, at[:, 1], at[:, 0]], 1)])  # fmt: skip
+        x, y, a, b = np.linalg.lstsq(rows, to.T.ravel(), rcond=None)[0]
+        off = np.hypot(x + a * at[:, 0] - b * at[:, 1] - to[:, 0],
+                       y + b * at[:, 0] + a * at[:, 1] - to[:, 1])  # fmt: skip
+        good = off < 1
+        if good.all():
+            if abs(a) > 0.1 or abs(b) > 0.1:
+                return middle
+            return Move(float(x), float(y), float(np.hypot(1 + a, b)), float(np.arctan2(b, 1 + a)))
+        at, to = at[good], to[good]
+    return middle
+
+
+def camera_shift(before: Gray, now: Gray, place: tuple[float, float], reach: int) -> Move | None:
     """How the picture moved near a place, which may lie outside it. None if that is not clear.
+
+    A camera that turns or comes closer moves each part differently, so a shift alone would run
+    ahead of a thing that is leaving, and uncover it.
 
     Small steps add up over a long gap, so this measures parts of a pixel.
     """
@@ -111,7 +142,8 @@ def camera_shift(
         (x, y) for x in range(0, width - side + 1, side) for y in range(0, height - side, side)
     ]
     spots.sort(key=lambda s: (s[0] + side / 2 - place[0]) ** 2 + (s[1] + side / 2 - place[1]) ** 2)
-    moves = []
+    moves: list[tuple[float, float]] = []
+    where: list[tuple[float, float]] = []
     for x, y in spots:
         patch = before[y : y + side, x : x + side]
         if patch.std() < 6:
@@ -131,11 +163,12 @@ def camera_shift(
 
         moves.append((left + mx - x + _peak(at(0, -1), score, at(0, 1)),
                       top + my - y + _peak(at(-1, 0), score, at(1, 0))))  # fmt: skip
-        if len(moves) == 5:
+        where.append((x + side / 2 - place[0], y + side / 2 - place[1]))
+        if len(moves) == 12:
             break
     if len(moves) < 3:
         return None
-    return float(np.median([m[0] for m in moves])), float(np.median([m[1] for m in moves]))
+    return _fit(where, moves) if len(moves) >= 6 else _fit(where[:5], moves[:5])
 
 
 class _Follower:
@@ -224,16 +257,17 @@ class _Follower:
             return False
         moved = camera_shift(self.frame(last), now, new, self.reach)
         return moved is not None and (
-            abs(new[0] - old[0] - moved[0]) > 2 or abs(new[1] - old[1] - moved[1]) > 2
+            abs(new[0] - old[0] - moved.x) > 2 or abs(new[1] - old[1] - moved.y) > 2
         )
 
     def walk(self, frames: range, place: tuple[float, float, float], look_everywhere: bool
-             ) -> dict[int, tuple[float, float, float, bool]]:  # fmt: skip
-        """Place and certainty for each frame, from a frame where it is known to be."""
+             ) -> dict[int, tuple[float, float, float, bool, float]]:  # fmt: skip
+        """Place, scale, certainty and turn for each frame, from a frame where it is known to be."""
         x, y, scale = place
         vx = vy = 0.0
         before = self.cut(self.frame(frames.start - frames.step), x, y, scale)
         smeared = missing = 0
+        turn = 0.0
         found = {}
         for number in frames:
             now = self.frame(number)
@@ -269,7 +303,7 @@ class _Follower:
                     score, nx, ny, ns = self.search(now, None, scale)
                     sure = score >= FOUND_AGAIN and self.alike(now, nx, ny, ns)
                 if sure:
-                    missing, vx, vy = 0, 0.0, 0.0
+                    missing, vx, vy, turn = 0, 0.0, 0.0, 0.0
                     x, y = nx, ny
                 else:
                     # Out of sight: it moves with the camera, out of the picture and back in. At
@@ -277,9 +311,10 @@ class _Follower:
                     missing += 1
                     moved = camera_shift(self.frame(number - frames.step), now, (x, y), self.reach)
                     if moved is None:
-                        moved = (vx, vy) if missing <= COAST else (0.0, 0.0)
-                    x, y = x + moved[0], y + moved[1]
-                    found[number] = (x, y, scale, False)
+                        moved = Move(vx, vy) if missing <= COAST else Move(0, 0)
+                    x, y, turn = x + moved.x, y + moved.y, turn + moved.turn
+                    scale = min(max(scale * moved.zoom, 0.3), 4.0)
+                    found[number] = (x, y, scale, False, turn)
                     before = None
                     continue
             vx, vy = 0.5 * vx + 0.5 * (nx - x), 0.5 * vy + 0.5 * (ny - y)
@@ -289,8 +324,25 @@ class _Follower:
                 smeared = 0
                 if SAME < score < LEARN + 0.05 and score >= LEARN - 0.1 and before is not None:
                     self.known = [*self.known[:1], *self.known[1:][-5:], (before, scale)]
-            found[number] = (x, y, scale, sure)
+            found[number] = (x, y, scale, sure, 0.0)
         return found
+
+
+def _cover(middle: np.ndarray[Any, Any], around: np.ndarray[Any, Any], usual: float, limit: int,
+           unsure: np.ndarray[Any, Any]) -> tuple[np.ndarray[Any, Any], float]:  # fmt: skip
+    """Where one box of one size starts, so that it hides what is in the picture of the thing."""
+    spare = np.where(unsure, 0.02 * limit, 0.0)
+    low, high = middle - around / 2 - spare, middle + around / 2 + spare
+    seen = np.clip(high, 0, limit) - np.clip(low, 0, limit)
+    size = usual
+    if unsure.any():
+        size = min(max(usual, float(seen[unsure].max())), usual * 1.6)
+    size = min(size, limit)
+    start = middle - size / 2
+    # Leaving the picture, only the edge that is still in it counts.
+    start = np.where(unsure & (high > limit), np.minimum(start, low), start)
+    start = np.where(unsure & (low < 0), np.maximum(start, high - size), start)
+    return start, size
 
 
 def follow(video: np.ndarray[Any, Any], start: int, box: tuple[float, float, float, float]
@@ -306,7 +358,7 @@ def follow(video: np.ndarray[Any, Any], start: int, box: tuple[float, float, flo
     first = np.asarray(video[start], np.float32)[py:qy, px:qx]
     follower = _Follower(video, first, max(round(width * 0.07), 12))
     origin = ((px + qx) / 2, (py + qy) / 2, 1.0)
-    places = {start: (*origin, True)}
+    places = {start: (*origin, True, 0.0)}
     places |= follower.walk(range(start + 1, count), origin, True)
     places |= follower.walk(range(start - 1, -1, -1), origin, True)
     # Where it came back, go against time through half of the gap: that end knows it best.
@@ -329,11 +381,18 @@ def follow(video: np.ndarray[Any, Any], start: int, box: tuple[float, float, flo
     centers = np.array([places[n][:2] for n in range(count)])
     scales = np.array([places[n][2] for n in range(count)])
     unsure = np.array([not places[n][3] for n in range(count)])
+    turns = np.array([places[n][4] for n in range(count)])
     off = (bx + bw / 2 - (px + qx) / 2, by + bh / 2 - (py + qy) / 2)
-    largest = float(np.percentile(scales, 98))
-    size = (min(bw * largest * 1.25 / width, 1.0), min(bh * largest * 1.25 / height, 1.0))
-    left = (centers[:, 0] + off[0] * scales) / width - size[0] / 2
-    top = (centers[:, 1] + off[1] * scales) / height - size[1] / 2
+    largest = float(np.percentile(scales[~unsure], 98))
+    cos, sin = np.cos(turns), np.sin(turns)
+    at = (centers[:, 0] + (off[0] * cos - off[1] * sin) * scales,
+          centers[:, 1] + (off[0] * sin + off[1] * cos) * scales)  # fmt: skip
+    around = ((bw * abs(cos) + bh * abs(sin)) * scales * 1.25,
+              (bw * abs(sin) + bh * abs(cos)) * scales * 1.25)  # fmt: skip
+    left, box_w = _cover(at[0], around[0], bw * largest * 1.25, width, unsure)
+    top, box_h = _cover(at[1], around[1], bh * largest * 1.25, height, unsure)
+    size = (box_w / width, box_h / height)
+    left, top = left / width, top / height
     edges = np.flatnonzero(np.diff(np.concatenate([[0], unsure.astype(np.int8), [0]])))
     lost: list[tuple[int, int]] = []
     for a, b in zip(edges[::2], edges[1::2], strict=True):
