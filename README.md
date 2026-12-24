@@ -5,7 +5,7 @@
 adds titles and music, renders, checks its own work, and hands you a finished file. You can stay in the terminal the
 whole time.
 
-> **Early days.** Not in the Snap Store yet, so you have to build it yourself.
+> **Early days.** In the Snap Store for testing, in the `candidate` channel.
 
 ## What it does well
 
@@ -23,11 +23,9 @@ whole time.
 
 ## Try it
 
-You need Linux with `snapd`, and [snapcraft](https://snapcraft.io/docs) to build.
+You need a 64-bit PC (amd64) and Linux with `snapd`.
 
-    git clone https://github.com/kz6fittycent/clipwrench && cd clipwrench
-    snapcraft pack
-    sudo snap install --dangerous ./clipwrench_*.snap
+    sudo snap install clipwrench --candidate
 
 Then run `clipwrench`. It shows you, step by step, where to put your footage and how to connect your AI, and after that
 what the AI is doing. If something seems wrong, `clipwrench doctor` says what and how to fix it.
