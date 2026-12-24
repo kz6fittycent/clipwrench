@@ -41,8 +41,8 @@ def _picture_faults(file: Path, timeline: Timeline, log: Path, work: Path,
     rate = float(timeline.format.rate)
     said = run_ffmpeg(
         ("ffmpeg", "-nostdin", "-hide_banner", "-nostats", "-v", "info", "-progress", "pipe:1",
-         "-i", str(file), "-map", "0:v:0", "-vf",
-         "scale=320:-2,format=yuv420p,blackdetect=d=0.05:pix_th=0.06:pic_th=0.99,"
+         "-hwaccel", "auto", "-i", str(file), "-map", "0:v:0", "-vf",
+         "scale=320:-2:flags=fast_bilinear,format=yuv420p,blackdetect=d=0.05:pix_th=0.06:pic_th=0.99,"
          "freezedetect=n=-60dB:d=1.5", "-an", "-f", "null", "-"),
         log, work, lambda n: progress(min(n / max(timeline.frames, 1), 1)),
     )  # fmt: skip

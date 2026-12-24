@@ -84,7 +84,8 @@ def _decode(source: Path, clip: Clip, media: Media, fmt: Format, raw: Path) -> n
     seek, filters = seek_and_rate(full, fmt, 0)
     chain = ",".join([*filters, f"scale={WIDTH}:{height}:flags=area", "format=gray"])
     subprocess.run(  # noqa: S603
-        ["ffmpeg", "-nostdin", "-y", "-v", "error", *seek, "-i", str(source), "-map", "0:v:0",  # noqa: S607
+        ["ffmpeg", "-nostdin", "-y", "-v", "error",  # noqa: S607
+         "-hwaccel", "auto", *seek, "-i", str(source), "-map", "0:v:0",
          "-frames:v", str(full.frames), "-vf", chain, "-f", "rawvideo", str(raw)],
         stdin=subprocess.DEVNULL, capture_output=True, check=True,
     )  # fmt: skip
