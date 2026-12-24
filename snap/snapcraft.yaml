@@ -1,0 +1,117 @@
+name: clipwrench
+base: core26
+version: "0.0.1"
+summary: Video editor for Linux that any AI can drive over MCP
+description: |
+  Put your footage in a folder and connect your AI. It looks, listens, cuts,
+  adds titles and music, renders, and checks its own work.
+license: GPL-3.0-or-later
+grade: devel
+confinement: strict
+compression: lzo
+
+platforms:
+  amd64:
+
+apps:
+  clipwrench:
+    command: bin/launch
+    extensions: [gpu]
+    plugs: [home, opengl, network, network-bind]
+
+parts:
+  ffnvcodec:
+    plugin: make
+    source: https://github.com/FFmpeg/nv-codec-headers.git
+    source-tag: n13.0.19.1
+    source-depth: 1
+    make-parameters: [PREFIX=/usr]
+    prime: [-*]
+
+  ffmpeg:
+    after: [ffnvcodec]
+    plugin: autotools
+    source: https://github.com/FFmpeg/FFmpeg.git
+    source-tag: n9.1
+    source-depth: 1
+    autotools-configure-parameters:
+      - --prefix=/usr
+      - --disable-autodetect
+      - --disable-debug
+      - --disable-doc
+      - --disable-ffplay
+      - --disable-network
+      - --enable-gpl
+      - --enable-version3
+      - --enable-zlib
+      - --enable-libx264
+      - --enable-libx265
+      - --enable-libdav1d
+      - --enable-libopus
+      - --enable-libmp3lame
+      - --enable-libfreetype
+      - --enable-libharfbuzz
+      - --enable-libfontconfig
+      - --enable-libass
+      - --enable-libvidstab
+      - --enable-libzimg
+      - --enable-ffnvcodec
+      - --enable-nvenc
+      - --enable-nvdec
+      - --enable-cuvid
+      - --enable-libdrm
+      - --enable-vaapi
+      - --enable-libvpl
+    build-environment:
+      - PKG_CONFIG_PATH: $CRAFT_STAGE/usr/lib/pkgconfig
+      - CFLAGS: -I$CRAFT_STAGE/usr/include
+    build-packages:
+      - nasm
+      - pkg-config
+      - zlib1g-dev
+      - libx264-dev
+      - libx265-dev
+      - libdav1d-dev
+      - libopus-dev
+      - libmp3lame-dev
+      - libfreetype-dev
+      - libharfbuzz-dev
+      - libfontconfig-dev
+      - libass-dev
+      - libvidstab-dev
+      - libzimg-dev
+      - libdrm-dev
+      - libva-dev
+      - libvpl-dev
+    stage-packages:
+      - libx264-165
+      - libx265-215
+      - libdav1d7
+      - libopus0
+      - libmp3lame0
+      - libfreetype6
+      - libharfbuzz0b
+      - libfontconfig1
+      - libass9
+      - libvidstab1.1
+      - libzimg2
+      - libdrm2
+      - libva2
+      - libva-drm2
+      - libvpl2
+    prime: [-usr/include, -usr/lib/pkgconfig, -usr/lib/*.a, -usr/share/ffmpeg/examples]
+
+  app:
+    plugin: nil
+    source: .
+    build-snaps: [astral-uv/latest/stable]
+    stage-packages: [python3.14-minimal, libpython3.14-stdlib, fonts-dejavu-core]
+    override-build: |
+      uv export --frozen --no-dev --no-emit-project -o requirements.txt
+      uv pip install --python /usr/bin/python3 --target "$CRAFT_PART_INSTALL/app" \
+        --only-binary :all: --no-deps -r requirements.txt
+      cp -r src/clipwrench "$CRAFT_PART_INSTALL/app/"
+      python3 -m compileall -q --invalidation-mode unchecked-hash "$CRAFT_PART_INSTALL/app" \
+        "$CRAFT_PART_INSTALL/usr/lib/python3.14"
+      install -Dm755 snap/local/launch "$CRAFT_PART_INSTALL/bin/launch"
+    build-packages: [python3]

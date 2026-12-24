@@ -1,0 +1,50 @@
+# ClipWrench
+
+**A video editor for Linux that your AI drives.** Put footage in a folder, connect an AI that speaks
+[MCP](https://modelcontextprotocol.io), and say what you want. It looks at the pictures, reads what is said, cuts,
+adds music, renders, and hands you a finished file. You can stay in the terminal the whole time.
+
+> **Early days.** Not in the Snap Store yet, so you have to build it yourself. Cutting, music and rendering work.
+> Titles, captions, thumbnails, color, HDR, the terminal interface and the automatic self-review do not exist yet.
+
+## What it does well
+
+- **Renders outlive the chat.** Close the AI, or let it crash: the render carries on, and any new session can ask
+  about it. If the render itself is interrupted, finished parts are reused.
+- **It doesn't cut people off.** Speech is cut between whole sentences, in real silence. Pausing to think is fine.
+- **Originals are never touched.** Results go in the project's `output` folder.
+- **Private.** Speech recognition runs on your computer. No telemetry. Your AI service does see the stills and
+  transcripts it asks for.
+- **Confined.** A strict snap, and the AI can only reach media inside your project folders.
+
+## Try it
+
+You need Linux with `snapd`, and [snapcraft](https://snapcraft.io/docs) to build.
+
+    git clone https://github.com/kz6fittycent/clipwrench && cd clipwrench
+    snapcraft pack
+    sudo snap install --dangerous ./clipwrench_*.snap
+
+1. Put your footage in a folder: `~/Videos/ClipWrench/my-video/`
+2. Connect your AI. For Claude Code: `claude mcp add clipwrench -- /snap/bin/clipwrench mcp`
+3. Ask: *"Edit the footage in my-video into a two minute video."*
+
+The first time it listens to speech, it asks before downloading a 581 MB speech model.
+
+More in the [wiki](https://github.com/kz6fittycent/clipwrench/wiki): setup, other AI apps, pacing, troubleshooting.
+
+## How fast it cuts
+
+    clipwrench pacing relaxed     # default: whole sentences, natural pauses kept
+    clipwrench pacing brisk       # also cuts at pauses over 0.6 seconds
+    clipwrench pacing tight       # cuts at every pause, for fast jump cuts
+
+This sets the default for new projects. Add a project name to change just that one, or tell your AI "cut it faster".
+
+## Help and contributing
+
+[Open an issue](https://github.com/kz6fittycent/clipwrench/issues) for bugs and ideas. For developers:
+[tools](docs/TOOLS.md), [design decisions](docs/DECISIONS.md), [security](SECURITY.md),
+[building and testing](CONTRIBUTING.md).
+
+License: GPL-3.0-or-later. Bundled programs and models keep their own licenses.

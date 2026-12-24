@@ -1,0 +1,248 @@
+"""Render a timeline revision: cached pieces, then one join, checked at every step."""
+
+import json
+import os
+import shutil
+import subprocess
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from clipwrench.core import encoders, render_plan
+from clipwrench.core.encoders import Encoder
+from clipwrench.core.errors import UserError
+from clipwrench.core.probe import fingerprint
+from clipwrench.core.project import Project
+from clipwrench.core.render_plan import Piece
+from clipwrench.core.renders import PREVIEW_HEIGHT
+from clipwrench.core.timeline import Timeline
+from clipwrench.worker.process import FfmpegError, run_ffmpeg
+
+SAMPLE_BYTES = 8  # stereo, 32-bit float
+
+
+@dataclass
+class _Context:
+    cache: Path
+    log: Path
+    progress: Callable[[float], None]
+    made: int = 0
+    reused: int = 0
+    warnings: list[str] = field(default_factory=list)
+
+
+def packet_times(path: Path) -> tuple[list[int], int]:
+    """Every video packet's time in clock ticks, sorted, and the clock's rate."""
+    done = subprocess.run(  # noqa: S603
+        ["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",  # noqa: S607
+         "packet=pts:stream=time_base", "-of", "json", "-i", str(path.absolute())],
+        capture_output=True, text=True, stdin=subprocess.DEVNULL, check=True,
+    )  # fmt: skip
+    data = json.loads(done.stdout)
+    clock = int(data["streams"][0]["time_base"].partition("/")[2])
+    return sorted(int(p["pts"]) for p in data.get("packets", [])), clock
+
+
+def _finish(part: Path, final: Path) -> None:
+    """A file under its final name is always complete, even after a power cut."""
+    with part.open("rb") as file:
+        os.fsync(file.fileno())
+    part.replace(final)
+
+
+def _damage_warning(piece: Piece) -> str:
+    """ffmpeg hides corrupt video by freezing the picture, and still reports success."""
+    return (f"{piece.where}: parts of the source could not be decoded, so the picture may freeze "
+            "or break up here. Look at this clip, and use another take if it does.")  # fmt: skip
+
+
+def _make_video(piece: Piece, ctx: _Context, done_frames: int, total: int) -> None:
+    final = ctx.cache / piece.file
+    damaged = final.with_suffix(".damaged")  # remembered, so a reused piece still warns
+    if final.exists():
+        ctx.reused += 1
+        if damaged.exists():
+            ctx.warnings.append(_damage_warning(piece))
+        return
+    part = final.with_name(f"part-{piece.file}")
+
+    def on_frame(frame: int) -> None:
+        ctx.progress((done_frames + min(frame, piece.frames)) / total)
+
+    if run_ffmpeg((*piece.args, part.name), ctx.log, ctx.cache, on_frame):
+        damaged.touch()
+        ctx.warnings.append(_damage_warning(piece))
+    count = len(packet_times(part)[0])
+    if count != piece.frames:
+        part.unlink()
+        raise UserError(
+            f"the source gave {count} frames where {piece.frames} were needed.",
+            "Trim the clip a little earlier, or check that the file is complete.",
+            piece.where, str(ctx.log),
+        )  # fmt: skip
+    _finish(part, final)
+    ctx.made += 1
+
+
+def _make_audio(piece: Piece, ctx: _Context) -> None:
+    final = ctx.cache / piece.file
+    if final.exists():
+        return
+    part = final.with_name(f"part-{piece.file}")
+    size = piece.samples * SAMPLE_BYTES
+    if piece.args:
+        try:
+            run_ffmpeg((*piece.args, part.name), ctx.log, ctx.cache)
+        except FfmpegError as exc:
+            raise UserError(f"its sound can't be read ({exc.reason}).", "Try re-saving the file.",
+                            piece.where, str(ctx.log)) from exc  # fmt: skip
+    else:
+        with part.open("wb") as file:
+            file.truncate(size)
+    if part.stat().st_size != size:
+        got = part.stat().st_size // SAMPLE_BYTES
+        raise UserError(f"its sound has {got} samples instead of {piece.samples}.",
+                        "This is a bug in the renderer; please report it.",
+                        piece.where, str(ctx.log))  # fmt: skip
+    _finish(part, final)
+
+
+def _sources(project: Project, timeline: Timeline) -> dict[str, Path]:
+    used = {c.media for c in timeline.video} | {m.media for m in timeline.music}
+    paths: dict[str, Path] = {}
+    for media_id in used:
+        media = timeline.media[media_id]
+        path = project.media_path(media.path)
+        if fingerprint(path) != media.fingerprint:
+            raise UserError(f"{media.path} has changed since it was added.",
+                            "Add it again and check the clips that use it.")  # fmt: skip
+        paths[media_id] = path
+    return paths
+
+
+def _check_space(project: Project, timeline: Timeline) -> None:
+    need, free = render_plan.estimate_bytes(timeline), shutil.disk_usage(project.folder).free
+    if free < need + (1 << 30):
+        raise UserError(
+            f"This render needs about {need / 1e9:.1f} GB and only {free / 1e9:.1f} GB is free.",
+            "Free some space (at least 1 GB more than the estimate) and start it again.",
+        )
+
+
+def _render_with(encoder: Encoder, timeline: Timeline, sources: dict[str, Path],
+                 ctx: _Context) -> list[Piece]:  # fmt: skip
+    version = encoders.ffmpeg_version()
+    pieces, done = [], 0
+    for index, clip in enumerate(timeline.video):
+        piece = render_plan.video_piece(timeline, index, sources[clip.media], encoder, version)
+        try:
+            _make_video(piece, ctx, done, timeline.frames)
+        except FfmpegError as exc:
+            exc.add_note(piece.where)
+            raise
+        pieces.append(piece)
+        done += clip.frames
+        ctx.progress(done / timeline.frames)
+    return pieces
+
+
+def _verify(path: Path, timeline: Timeline) -> dict[str, Any]:
+    """Trust the file, not the exit code."""
+    fmt = timeline.format
+    times, clock = packet_times(path)
+    tick = clock / fmt.rate
+    if times != [round(i * tick) for i in range(timeline.frames)]:
+        raise UserError(
+            f"The finished file has {len(times)} frames, not an even {timeline.frames}.",
+            "This is a bug in the renderer; please report it.",
+        )
+    probe = subprocess.run(  # noqa: S603
+        ["ffprobe", "-v", "error", "-select_streams", "a:0", "-show_entries",  # noqa: S607
+         "stream=duration", "-of", "csv=p=0", "-i", str(path.absolute())],
+        capture_output=True, text=True, stdin=subprocess.DEVNULL, check=True,
+    )  # fmt: skip
+    video_s, audio_s = float(timeline.frames / fmt.rate), float(probe.stdout.strip())
+    if abs(video_s - audio_s) > float(1 / fmt.rate):
+        raise UserError(f"The sound lasts {audio_s:.3f} s and the picture {video_s:.3f} s.",
+                        "This is a bug in the renderer; please report it.")  # fmt: skip
+    return {"frames": len(times), "video_seconds": video_s, "audio_seconds": audio_s}
+
+
+def render(project: Project, revision: int, output_name: str, log: Path,
+           progress: Callable[[float], None], preview: bool = False,
+           span: tuple[int, int] | None = None) -> dict[str, Any]:  # fmt: skip
+    timeline = project.revision(revision)
+    if span:
+        timeline = timeline.slice(*span)
+    if preview:
+        shape = timeline.format
+        height = min(PREVIEW_HEIGHT, shape.height)
+        width = round(shape.width * height / shape.height / 2) * 2
+        timeline.format = shape.model_copy(update={"width": width, "height": height})
+    if not timeline.video:
+        raise UserError("The timeline has no clips.", "Insert at least one clip first.")
+    if problems := timeline.problems():
+        raise UserError(" ".join(problems), "Fix the timeline and render again.")
+    if missing := encoders.missing_filters(render_plan.REQUIRED_FILTERS):
+        raise UserError(f"This ffmpeg lacks: {', '.join(missing)}.",
+                        "Use the ffmpeg that comes with the snap.")  # fmt: skip
+    sources = _sources(project, timeline)
+    _check_space(project, timeline)
+    cache = project.work / "cache"
+    cache.mkdir(parents=True, exist_ok=True)
+    project.output.mkdir(exist_ok=True)
+    for stale in cache.glob("part-*"):
+        stale.unlink()
+    ctx = _Context(cache, log, lambda share: progress(share * 0.95))
+
+    failed: dict[str, str] = {}
+    while True:
+        encoder, _ = encoders.choose_encoder(frozenset(failed))
+        if encoder is None:
+            where, reason = next(reversed(failed.items()), ("", "no video encoder works here"))
+            raise UserError(f"Every encoder failed; the last said: {reason}.",
+                            "If other files render, this one is probably damaged.",
+                            where, str(log))  # fmt: skip
+        try:
+            pieces = _render_with(encoder, timeline, sources, ctx)
+            break
+        except FfmpegError as exc:
+            # All pieces must come from one encoder to join, so begin again with the next.
+            failed[encoder.name] = f"{exc.reason} ({'; '.join(exc.__notes__)})"
+            ctx.made = ctx.reused = 0
+            ctx.warnings.clear()
+
+    speech = [render_plan.clip_audio(timeline, i, sources[c.media])
+              for i, c in enumerate(timeline.video)]  # fmt: skip
+    music = [render_plan.music_audio(timeline, m, sources[m.media]) for m in timeline.music]
+    for piece in (*speech, *music):
+        _make_audio(piece, ctx)
+
+    list_file, joined = cache / "part-join.txt", cache / "part-speech.f32"
+    list_file.write_text(render_plan.concat_list(pieces, timeline.format))
+    with joined.open("wb") as out:
+        for piece in speech:
+            with (cache / piece.file).open("rb") as file:
+                shutil.copyfileobj(file, out, 1 << 20)
+    tracks = [(m, p.file) for m, p in zip(timeline.music, music, strict=True)]
+    command = render_plan.join_command(timeline, list_file.name, joined.name, tracks)
+    final = project.output / output_name
+    final.parent.mkdir(exist_ok=True)
+    part = final.with_name(f".{final.name}.part")
+    try:
+        run_ffmpeg((*command, str(part.absolute())), log, cache)
+        checked = _verify(part, timeline)
+    except FfmpegError as exc:
+        raise UserError(f"Joining the clips failed: {exc.reason}.", "Start the render again.",
+                        log=str(log)) from exc  # fmt: skip
+    finally:
+        joined.unlink(missing_ok=True)
+        list_file.unlink(missing_ok=True)
+    _finish(part, final)
+    return {
+        "output": str(final), "revision": revision, "encoder": encoder.name,
+        "encoders_failed": failed, "pieces_rendered": ctx.made, "pieces_reused": ctx.reused,
+        "warnings": ctx.warnings,
+        **checked,
+    }  # fmt: skip

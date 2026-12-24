@@ -1,0 +1,29 @@
+name: Something doesn't work
+description: Report a bug
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: input
+    id: ai
+    attributes:
+      label: Which AI app do you use?
+      placeholder: Claude Code, Codex, ...
+  - type: textarea
+    id: system
+    attributes:
+      label: Your system
+      description: Paste the output of `clipwrench help` and `clipwrench doctor`, and name your Linux version.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      description: Error messages name a log file. Paste its end here. It can contain file names, so check it first.
+      render: text
