@@ -290,8 +290,7 @@ def video_piece(
     named = (f"setparams=color_primaries={tags[1]}:color_trc={tags[3]}:colorspace={tags[5]}"
               ":range=tv")  # fmt: skip
     graph += f";{label}{named},{encoder.filter_suffix}[coded]"
-    encode = ("-c:v", encoder.name, *encoder.quality_args, "-g", str(round(fmt.rate * 2)),
-              *(("-tag:v", "hvc1") if encoder.codec == "hevc" else ()), *tags,
+    encode = (*encoder.output_args(round(fmt.rate * 2)), *tags,
               "-video_track_timescale", str(track_timescale(fmt)))  # fmt: skip
     decode = ("-hwaccel", "cuda") if encoder.name.endswith("_nvenc") else ()
     # Paths may differ between runs; what counts is the content behind them.

@@ -1,6 +1,6 @@
 name: clipwrench
 base: core26
-version: "0.3.0"
+version: "0.3.1"
 title: ClipWrench
 summary: Video editor for Linux that any AI can drive over MCP
 description: |

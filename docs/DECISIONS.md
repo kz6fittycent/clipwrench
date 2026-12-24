@@ -100,3 +100,10 @@
 - **2026-12-24, six display fonts are part of our own files** (`src/clipwrench/fonts`, about 0.5 MB, with their licenses):
   Ubuntu has no packages for most of them, and tests and snap then draw the same. They are under the SIL Open Font License
   or Apache 2.0. Letters they lack come from the Noto fonts.
+- **2026-12-24, an encoder must show a good picture before it is used.** On the first AMD computer (Ryzen 7 7730U, Mesa 26.0)
+  every render was green, while ffmpeg reported success. The driver changes the stream's settings while encoding, and the
+  `hvc1` tag makes players trust the older copy in the file's header. That copy is now taken from the stream
+  (`extract_extradata`), for VAAPI and, untested, for Intel's QSV. The test before each render now plays its ten frames
+  and compares them, so a driver that writes garbage is passed over for the next encoder.
+- **2026-12-24, VAAPI encodes at QP 24**, not 20. On real 4K60 footage that has the likeness of our NVENC setting (SSIM
+  0.988 against 0.989) at 41 Mbit/s instead of 72.
