@@ -90,6 +90,52 @@ def _decode(source: Path, clip: Clip, media: Media, fmt: Format, raw: Path) -> n
     return np.memmap(raw, np.uint8, "r").reshape(-1, height, WIDTH)
 
 
+def _peak(low: float, top: float, high: float) -> float:
+    """Where a peak really lies between its neighbors, in parts of a pixel."""
+    bend = low - 2 * top + high
+    return 0.0 if bend >= 0 else float(np.clip(0.5 * (low - high) / bend, -0.5, 0.5))
+
+
+def camera_shift(
+    before: Gray, now: Gray, place: tuple[float, float], reach: int
+) -> tuple[float, float] | None:
+    """How the picture moved near a place, which may lie outside it. None if that is not clear.
+
+    Small steps add up over a long gap, so this measures parts of a pixel.
+    """
+    height, width = now.shape
+    side = 48
+    spots = [
+        (x, y) for x in range(0, width - side + 1, side) for y in range(0, height - side, side)
+    ]
+    spots.sort(key=lambda s: (s[0] + side / 2 - place[0]) ** 2 + (s[1] + side / 2 - place[1]) ** 2)
+    moves = []
+    for x, y in spots:
+        patch = before[y : y + side, x : x + side]
+        if patch.std() < 6:
+            continue
+        left, top = max(x - reach, 0), max(y - reach, 0)
+        area = now[top : y + side + reach, left : x + side + reach]
+        score, my, mx = _match(area, patch)
+        if score < 0.75:
+            continue
+
+        def at(dy: int, dx: int, area: Gray = area, patch: Gray = patch,
+               my: int = my, mx: int = mx) -> float:  # fmt: skip
+            r, c = my + dy, mx + dx
+            if r < 0 or c < 0 or r + side > area.shape[0] or c + side > area.shape[1]:
+                return -1.0
+            return float(np.corrcoef(area[r : r + side, c : c + side].ravel(), patch.ravel())[0, 1])
+
+        moves.append((left + mx - x + _peak(at(0, -1), score, at(0, 1)),
+                      top + my - y + _peak(at(-1, 0), score, at(1, 0))))  # fmt: skip
+        if len(moves) == 5:
+            break
+    if len(moves) < 3:
+        return None
+    return float(np.median([m[0] for m in moves])), float(np.median([m[1] for m in moves]))
+
+
 class _Follower:
     """Knows what the thing looks like and where it was last seen."""
 
@@ -163,7 +209,10 @@ class _Follower:
                     area = now[area_y : area_y + before.shape[0] + 2 * self.reach,
                                area_x : area_x + before.shape[1] + 2 * self.reach]  # fmt: skip
                     score, my, mx = _match(area, before)
-                    if score >= SMEARED:
+                    # At the border a match can't move on, though the thing does.
+                    inside = (0 < area_x + mx < now.shape[1] - before.shape[1]
+                              and 0 < area_y + my < now.shape[0] - before.shape[0])  # fmt: skip
+                    if score >= SMEARED and inside:
                         smeared += 1
                         nx, ny = (
                             area_x + mx + before.shape[1] / 2,
@@ -183,9 +232,13 @@ class _Follower:
                     missing, vx, vy = 0, 0.0, 0.0
                     x, y = nx, ny
                 else:
+                    # Out of sight: it moves with the camera, out of the picture and back in. At
+                    # first it also keeps the speed it had of its own.
                     missing += 1
-                    if missing <= COAST:
-                        x, y = x + vx, y + vy
+                    moved = camera_shift(self.frame(number - frames.step), now, (x, y), self.reach)
+                    if moved is None:
+                        moved = (vx, vy) if missing <= COAST else (0.0, 0.0)
+                    x, y = x + moved[0], y + moved[1]
                     found[number] = (x, y, scale, False)
                     before = None
                     continue
@@ -216,22 +269,22 @@ def follow(video: np.ndarray[Any, Any], start: int, box: tuple[float, float, flo
     places = {start: (*origin, True)}
     places |= follower.walk(range(start + 1, count), origin, True)
     places |= follower.walk(range(start - 1, -1, -1), origin, True)
-    # Where it came back, go against time to cover the moment it entered the picture.
-    for step in (1, -1):
-        for number in range(count) if step > 0 else range(count - 1, -1, -1):
-            earlier = number - step
-            if not places[number][3] or not 0 <= earlier < count or places[earlier][3]:
-                continue
-            if (number - start) * step <= 0:
-                continue
-            end = max(earlier - 90, -1) if step > 0 else min(earlier + 90, count)
-            back = follower.walk(range(earlier, end, -step), places[number][:3], False)
-            gone = 0
-            for at in range(earlier, end, -step):
-                if places[at][3] or gone > COAST:
-                    break
-                places[at] = back[at]
-                gone = 0 if back[at][3] else gone + 1
+    # Where it came back, go against time through half of the gap: that end knows it best.
+    unknown = [n for n in range(count) if not places[n][3]]
+    gaps: list[list[int]] = []
+    for n in unknown:
+        if gaps and gaps[-1][1] == n:
+            gaps[-1][1] = n + 1
+        else:
+            gaps.append([n, n + 1])
+    for a, b in gaps:
+        middle = (a + b) // 2
+        if a > start and b < count:
+            back = follower.walk(range(b - 1, a - 1, -1), places[b][:3], False)
+            places |= {n: v for n, v in back.items() if v[3] or n >= middle}
+        elif b <= start and a > 0:
+            back = follower.walk(range(a, b), places[a - 1][:3], False)
+            places |= {n: v for n, v in back.items() if v[3] or n < middle}
 
     centers = np.array([places[n][:2] for n in range(count)])
     scales = np.array([places[n][2] for n in range(count)])
@@ -271,16 +324,16 @@ def blur_track(source: Path, clip: Clip, media: Media, fmt: Format, blur: Blur,
     found = follow(video, start, (blur.x, blur.y, blur.w, blur.h))
     w, h = max(even(found.size[0] * wide, wide), 8), max(even(found.size[1] * tall, tall), 8)
     lines, last = [], None
-    places = []
     for frame in range(len(video)):
-        x = even(found.left[frame] * wide, wide - w)
-        y = even(found.top[frame] * tall, tall - h)
-        places.append((x, y))
+        # The box may leave the picture. What fills it must come from inside.
+        x = int(min(max(found.left[frame] * wide, -w), wide)) // 2 * 2
+        y = int(min(max(found.top[frame] * tall, -h), tall)) // 2 * 2
         if (x, y) != last:
             at = float(max(Fraction(frame) - Fraction(1, 2), Fraction(0)) / fmt.rate)
-            lines.append(f"{at:.6f} crop@b{number} x {x}, crop@b{number} y {y}, "
+            inside = even(x, wide - w), even(y, tall - h)
+            lines.append(f"{at:.6f} crop@b{number} x {inside[0]}, crop@b{number} y {inside[1]}, "
                          f"overlay@b{number} x {x}, overlay@b{number} y {y};")  # fmt: skip
             last = (x, y)
     commands.write_text("\n".join(lines) + "\n")
-    x, y = places[0]
+    x, y = even(found.left[0] * wide, wide - w), even(found.top[0] * tall, tall - h)
     return {"box": [x, y, w, h], "moves": True, "lost": found.lost}

@@ -253,6 +253,10 @@ def test_blur_finds_its_target_again_after_a_pan() -> None:
         assert share > 0.9 or n in unsure, (n, share)
         if n < 48 or n > 152:
             assert share > 0.9 and n not in unsure, (n, share)
+    # Once the thing has left the picture, so has the blur.
+    for n in gone:
+        if places[n][0] < -100:
+            assert (path.left[n] + path.size[0]) * 480 <= 0, n
 
 
 def test_stabilizing_calms_a_shaky_shot(home: Path) -> None:

@@ -52,8 +52,9 @@
   build and about 60 MB for one function. The first version drifted onto something else after a fast pan and
   didn't notice, which is dangerous for a tool that hides license plates. Now each match must resemble confirmed pictures
   of the thing in shape, brightness and contrast. When it is gone, the whole picture is searched until it returns, and
-  every unsure stretch is reported. Tested on a generated pan and one real hand-held clip. Things that turn or deform a
-  lot will be reported as lost. Look at OpenCV again if that happens often.
+  every unsure stretch is reported. Meanwhile the box moves with the camera, so it leaves the picture and returns
+  with the thing; it used to wait at the edge. Tested on a generated pan and one real hand-held clip. Things that turn or
+  deform a lot will be reported as lost. Look at OpenCV again if that happens often.
 - **2026-12-23, `review` judges the finished file, not the plan.** It redraws each title and compares pixels, measures the
   sound, and listens at the cuts with Whisper and wav2vec2. Whisper alone only gives a "check", never a "problem".
 - **2026-12-23, the tool list may use 26,500 characters** (about 6,500 tokens). `timeline_edit` is a third of that.
