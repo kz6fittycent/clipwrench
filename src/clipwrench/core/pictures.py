@@ -1,15 +1,20 @@
 """Stills for the model to look at: single frames and contact sheets."""
 
+import contextlib
 import os
 import subprocess
 import tempfile
 from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from fractions import Fraction
 from pathlib import Path
+from typing import Literal
 
+from clipwrench.core import render_plan, titles
 from clipwrench.core.errors import UserError
+from clipwrench.core.project import Project
+from clipwrench.core.timeline import Format, Media, Timeline
 
 FONT_PLACES = (
     Path(os.environ.get("SNAP", "/")) / "usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
@@ -25,6 +30,33 @@ class Shot:
     path: Path
     frame: int  # at the project rate
     label: str = ""
+    hdr: Literal["HLG", "PQ"] | None = None
+    # For a frame of the timeline: what the renderer would do to make it.
+    inputs: tuple[str, ...] = ()
+    graph: str = ""
+    files: dict[str, bytes | Path] = field(default_factory=dict)
+
+
+def composed(project: Project, timeline: Timeline, frame: int, label: str = "") -> Shot:
+    """One frame of the timeline as it will be rendered: size, color, titles, dissolves, blurs.
+
+    Only stabilizing is left out, because it needs the whole clip. A blur that follows something
+    is shown once a render or preview has worked out its path.
+    """
+    part = timeline.slice(frame, frame + 1)
+    fmt, clip = part.format, part.video[0]
+    used = {clip.media} | ({part.before.media} if part.before else set())
+    sources = {m: project.media_path(part.media[m].path).absolute() for m in used}
+    drawn = {t.id: titles.draw(t, fmt.width, fmt.height) for t in part.titles}
+    files: dict[str, bytes | Path] = {d.name: d.png for d in drawn.values()}
+    tracks = render_plan.known_tracks(part, 0, project.work / "cache")
+    for name, *_ in tracks:
+        if name:
+            files[name] = (project.work / "cache" / name).absolute()
+    inputs, graph, _ = render_plan.picture_graph(
+        part, 0, sources, drawn, render_plan.Prepared("", tuple(tracks))
+    )
+    return Shot(sources[clip.media], frame, label, fmt.hdr, tuple(inputs), graph, files)
 
 
 def _font() -> Path:
@@ -45,15 +77,34 @@ def _grab(shot: Shot, rate: Fraction, scale: str, folder: str, name: str) -> Non
     """The same half-frame-early seek as the renderer, so both show the same picture."""
     at = max(shot.frame / rate - 1 / (2 * rate), Fraction(0))
     filters = [scale]
+    if shot.hdr:
+        source = Media(path="", fingerprint="", duration_us=0, has_video=True, has_audio=False,
+                       hdr=shot.hdr)  # fmt: skip
+        filters = render_plan.to_project_colors(source, Format(width=16, height=16)) + filters
+    # JPEG has its own color matrix; without this, colors look slightly wrong.
+    filters.append("scale=out_color_matrix=bt601:out_range=pc,format=yuvj420p")
     if shot.label:
         # Text goes through a file, never through filter syntax.
         Path(folder, f"{name}.txt").write_text(shot.label, encoding="utf-8")
         filters.append(f"drawtext=fontfile=font.ttf:textfile={name}.txt:expansion=none:"
                        "fontsize=17:fontcolor=white:box=1:boxcolor=black@0.7:boxborderw=4:"
                        "x=4:y=h-th-6")  # fmt: skip
-    done = _run(("-ss", f"{float(at):.6f}", "-i", str(shot.path.absolute()), "-map", "0:v:0",
-                 "-frames:v", "1", "-vf", ",".join(filters), "-q:v", "3", f"{name}.jpg"),
-                folder)  # fmt: skip
+    if shot.graph:
+        for file, content in shot.files.items():
+            place = Path(folder, file)
+            with contextlib.suppress(FileExistsError):  # titles are shared between stills
+                if isinstance(content, bytes):
+                    part = Path(folder, f"{name}-{file}")
+                    part.write_bytes(content)
+                    part.replace(place)
+                else:
+                    place.symlink_to(content)
+        graph = f"{shot.graph};[out]{','.join(filters)}[still]"
+        source_args = [*shot.inputs, "-filter_complex", graph, "-map", "[still]"]
+    else:
+        source_args = ["-ss", f"{float(at):.6f}", "-i", str(shot.path.absolute()),
+                       "-map", "0:v:0", "-vf", ",".join(filters)]  # fmt: skip
+    done = _run((*source_args, "-frames:v", "1", "-q:v", "3", f"{name}.jpg"), folder)
     if done.returncode != 0 or not Path(folder, f"{name}.jpg").exists():
         raise UserError(f"No picture could be read at frame {shot.frame} of {shot.path.name}.",
                         "Try a slightly earlier frame.")  # fmt: skip

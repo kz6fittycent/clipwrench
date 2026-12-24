@@ -1,0 +1,340 @@
+"""Titles, effects, sound levels and HDR, judged by the pixels and samples of the finished file."""
+
+import io
+import subprocess
+from pathlib import Path
+
+import numpy as np
+import pytest
+from PIL import Image
+
+from clipwrench.core import pictures, titles
+from clipwrench.core.errors import UserError
+from clipwrench.core.project import Project
+from clipwrench.core.timeline import Format, Title
+from clipwrench.worker.mix import measure, raw_input
+from tests.conftest import RATE, ffmpeg, read_numbers, read_sound
+from tests.integration.test_render import edit, run
+
+W, H = 640, 360
+SMALL = Format(width=W, height=H, fps=(30, 1))
+LUMA = [0.2126, 0.7152, 0.0722]
+AWKWARD = [
+    "Fuel: it's 100% \"done\"", "a,b;c [d] {e} \\n %{pts} $x", "Été à Zürich", "Привет, мир",
+    "你好 日本 한국", "שלום עולם", "مرحبا بالعالم", "नमस्ते", "Fixed 🔧👍🏽🇺🇸❤️",
+]  # fmt: skip
+
+
+def picture(source: str, path: Path, seconds: float = 4, *encode: str) -> Path:
+    ffmpeg("-f", "lavfi", "-i", source, "-t", str(seconds), *(encode or (
+        "-c:v", "libx264", "-preset", "ultrafast", "-crf", "8", "-pix_fmt", "yuv420p",
+        "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
+        "-color_range", "tv")), str(path))  # fmt: skip
+    return path
+
+
+def project_with(*files: Path, fmt: Format = SMALL) -> Project:
+    project = Project.create("test", fmt)
+    for path in files:
+        path.rename(project.folder / path.name)
+        project.add_media(project.timeline().revision, path.name)
+    return project
+
+
+def gray_frames(path: Path, picked: list[int], width: int = W, height: int = H) -> np.ndarray:
+    choose = "+".join(f"eq(n\\,{n})" for n in picked)
+    raw = ffmpeg("-i", str(path), "-map", "0:v:0", "-vf", f"select={choose},format=gray",
+                 "-fps_mode", "passthrough", "-f", "rawvideo", "-")  # fmt: skip
+    return np.frombuffer(raw, np.uint8).reshape(len(picked), height, width).astype(float)
+
+
+def insert(first: int = 0, last: int = 90, media: str = "m1") -> dict:
+    return {"op": "insert_clip", "media": media, "in": first, "out": last}
+
+
+def output(project: Project) -> Path:
+    return Path(run(project)["output"])
+
+
+def test_awkward_titles_are_drawn_right(home: Path) -> None:
+    """Lessons 1, 2 and 4: every character appears, no stray boxes, and nothing turns black."""
+    project = project_with(picture(f"color=0x5a5a5a:s={W}x{H}:r=30", home / "plain.mp4", 10))
+    lines = [[text] for text in AWKWARD] + [["Two lines:", "it's one title"]]
+    edit(project, insert(0, 300), *(
+        {"op": "add_title", "start": 30 * n, "frames": 24, "lines": text}
+        for n, text in enumerate(lines)))  # fmt: skip
+    file = output(project)
+    shown = gray_frames(file, [30 * n + 12 for n in range(10)])
+    between = gray_frames(file, [30 * n + 27 for n in range(10)])
+    plain = float(np.median(between[0]))
+    assert np.abs(between - plain).max() <= 4  # gone when it should be
+    for title, frame in zip(project.timeline().titles, shown, strict=True):
+        drawn = titles.draw(title, W, H)
+        art = Image.open(io.BytesIO(drawn.png))
+        alpha = np.zeros((H, W))
+        letters = np.zeros((H, W))
+        where = np.s_[drawn.y : drawn.y + drawn.height, drawn.x : drawn.x + drawn.width]
+        alpha[where] = np.asarray(art.getchannel("A"), float) / 255
+        letters[where] = np.asarray(art.convert("L"), float)
+        assert np.abs(frame[alpha == 0] - plain).max() <= 14, title.lines  # only coding noise
+        expected = plain * (1 - alpha) + letters * alpha
+        assert np.abs(frame - expected).mean() < 1.5, title.lines
+        assert np.corrcoef(frame.ravel(), expected.ravel())[0, 1] > 0.97, title.lines
+        assert (frame[where] > 200).sum() > 150, title.lines
+
+
+def test_line_breaks_and_unknown_letters_are_refused(home: Path) -> None:
+    project = project_with(picture(f"color=gray:s={W}x{H}:r=30", home / "plain.mp4"))
+    with pytest.raises(ValueError, match="pattern"):
+        edit(project, insert(), {"op": "add_title", "start": 0, "frames": 9, "lines": ["a\nb"]})
+    for bad in ("\U00012000", "a\u2028b"):
+        with pytest.raises(UserError, match="No font here can draw"):
+            titles.draw(Title(id="t1", start=0, frames=9, lines=[bad]), W, H)
+    with pytest.raises(UserError, match="too long to read"):
+        titles.draw(Title(id="t1", start=0, frames=9, lines=["M" * 80]), W, H)
+
+
+def test_stills_show_what_will_be_rendered(home: Path) -> None:
+    project = project_with(picture(f"testsrc2=s={W}x{H}:r=30", home / "a.mp4"),
+                           picture(f"mandelbrot=s={W}x{H}:r=30", home / "b.mp4"))  # fmt: skip
+    edit(
+        project,
+        insert(5, 50),
+        insert(10, 70, "m2"),
+        {"op": "add_title", "start": 35, "frames": 40, "lines": ["Over the cut"], "fade": 10},
+    )
+    first, second = (c.id for c in project.timeline().video)
+    edit(project, {"op": "adjust_clip", "id": second, "dissolve": 12, "speed": 2,
+                   "zoom": {"scale": 1.5, "x": 0.3}, "color": {"saturation": 0.3, "kelvin": 4500}},
+         {"op": "adjust_clip", "id": first, "fade_in": 8})  # fmt: skip
+    timeline = project.timeline()
+    assert timeline.frames == 45 + 30
+    picked = [0, 3, 20, 38, 44, 45, 50, 56, 60, 74]
+    rendered = gray_frames(output(project), picked)
+    shots = [pictures.composed(project, timeline, n) for n in picked]
+    stills = [np.asarray(Image.open(io.BytesIO(data)).convert("RGB"), float) @ LUMA
+              for data in pictures.frames(shots, timeline.format.rate)]  # fmt: skip
+    for number, video, still in zip(picked, rendered, stills, strict=True):
+        assert np.abs(video - still).mean() < 5, number
+
+
+def test_dissolve_and_fades(home: Path) -> None:
+    project = project_with(
+        picture(f"color=0x303030:s={W}x{H}:r=30", home / "dark.mp4"),
+        picture(f"color=0xd0d0d0:s={W}x{H}:r=30", home / "light.mp4"),
+    )
+    edit(project, insert(0, 60), insert(0, 60, "m2"))
+    a, b = (c.id for c in project.timeline().video)
+    edit(
+        project,
+        {"op": "adjust_clip", "id": a, "fade_in": 15},
+        {"op": "adjust_clip", "id": b, "dissolve": 20, "fade_out": 15},
+    )
+    level = gray_frames(output(project), list(range(120))).mean((1, 2))
+    dark, light = level[40], level[100]
+    assert level[0] < 20 and level[119] < light / 3
+    assert level[59] == pytest.approx(dark, abs=2)
+    assert level[70] == pytest.approx((dark + light) / 2, abs=12)
+    assert (np.diff(level[60:80]) > 0).all() and level[82] == pytest.approx(light, abs=2)
+
+
+def test_speed_picks_the_right_frames(footage: dict[str, Path]) -> None:
+    project = Project.create("test", Format(width=W, height=H, fps=(60, 1)))
+    (project.folder / "exact.mov").write_bytes(footage["exact"].read_bytes())
+    project.add_media(1, "exact.mov")
+    edit(project, insert(100, 200), insert(300, 360))
+    fast, slow = (c.id for c in project.timeline().video)
+    edit(
+        project,
+        {"op": "adjust_clip", "id": fast, "speed": 2},
+        {"op": "adjust_clip", "id": slow, "speed": 0.5},
+    )
+    result = run(project)
+    shown = read_numbers(Path(result["output"]))
+    assert len(shown) == 50 + 120
+    assert max(abs(n - (100 + 2 * i)) for i, n in enumerate(shown[:50])) <= 1
+    assert max(abs(n - (300 + i / 2)) for i, n in enumerate(shown[50:])) <= 1
+
+
+def moving_plate(path: Path) -> list[tuple[float, float]]:
+    """A small checkered 'plate' that drifts over a detailed background, with camera noise."""
+    rng = np.random.default_rng(3)
+    coarse = rng.integers(60, 190, (H // 12 + 2, W // 12 + 2)).astype(np.uint8)
+    back = np.asarray(Image.fromarray(coarse).resize((W, H), Image.Resampling.BICUBIC), float)
+    plate = np.kron(rng.integers(0, 2, (4, 10)) * 220.0 + 20, np.ones((6, 6)))
+    places, frames = [], []
+    for n in range(90):
+        x, y = 80 + 4.2 * n, 150 + 60 * np.sin(n / 14)
+        frame = back + rng.normal(0, 4, back.shape)
+        frame[int(y) : int(y) + 24, int(x) : int(x) + 60] = plate
+        frames.append(np.clip(frame, 0, 255).astype(np.uint8))
+        places.append((x, y))
+    raw = path.with_suffix(".raw")
+    raw.write_bytes(np.stack(frames).tobytes())
+    ffmpeg("-f", "rawvideo", "-pix_fmt", "gray", "-s", f"{W}x{H}", "-r", "30", "-i", str(raw),
+           "-c:v", "libx264", "-crf", "12", "-pix_fmt", "yuv420p", str(path))  # fmt: skip
+    raw.unlink()
+    return places
+
+
+def test_blur_follows_what_it_hides(home: Path) -> None:
+    places = moving_plate(home / "plate.mp4")
+    project = project_with(home / "plate.mp4")
+    edit(project, insert(0, 90))
+    clip = project.timeline().video[0].id
+    x, y = places[40]
+    edit(project, {"op": "blur_region", "id": clip, "at": 40, "x": x / W, "y": y / H,
+                   "w": 60 / W, "h": 24 / H})  # fmt: skip
+    result = run(project)
+    assert result["warnings"] == []
+    shown = gray_frames(Path(result["output"]), list(range(90)))
+    for frame, (x, y) in zip(shown, places, strict=True):
+        inside = frame[int(y) + 2 : int(y) + 22, int(x) + 2 : int(x) + 58]
+        assert inside.std() < 45, (x, y)  # the plate itself is over 100
+    far = gray_frames(project.folder / "plate.mp4", [0])[0][:100]
+    assert np.abs(shown[0][:100] - far).mean() < 6  # the rest is untouched
+
+
+def test_stabilizing_calms_a_shaky_shot(home: Path) -> None:
+    shake = "crop=640:360:x='40+14*sin(n*1.7)':y='40+11*cos(n*2.3)'"
+    source = f"mandelbrot=s=720x440:r=30:start_scale=2:end_scale=1.99,{shake}"
+    project = project_with(picture(source, home / "shaky.mp4", 3))
+    edit(project, insert(0, 90))
+    shaky = gray_frames(output(project), list(range(20, 70)))
+    edit(project, {"op": "adjust_clip", "id": project.timeline().video[0].id, "stabilize": True})
+    calm = gray_frames(output(project), list(range(20, 70)))
+    moves = [float(np.abs(np.diff(v[:, 40:-40, 60:-60], axis=0)).mean()) for v in (shaky, calm)]
+    assert moves[1] < moves[0] * 0.5, moves
+
+
+def write_sound(path: Path, left: np.ndarray, right: np.ndarray | None = None) -> Path:
+    raw = path.with_suffix(".raw")
+    raw.write_bytes(np.stack([left, left if right is None else right], 1).astype("<f4").tobytes())
+    ffmpeg(*raw_input(raw, RATE), "-c:a", "pcm_f32le", str(path))
+    raw.unlink()
+    return path
+
+
+def talk(seconds: int, level: float) -> np.ndarray:
+    """Speech-like noise: two seconds of syllables, two seconds of quiet."""
+    t = np.arange(seconds * RATE) / RATE
+    noise = np.random.default_rng(1).normal(0, 1, len(t))
+    return noise * level * (0.3 + 0.7 * np.abs(np.sin(9 * t))) * (t % 4 < 2) + noise * level / 300
+
+
+def test_loudness_ducking_and_peaks(home: Path) -> None:
+    """Lesson 5: levels are measured in stereo on the delivered file, and reach the target."""
+    sound = write_sound(home / "talk.wav", talk(16, 0.02))
+    ffmpeg(
+        "-f",
+        "lavfi",
+        "-i",
+        f"color=gray:s={W}x{H}:r=30",
+        "-i",
+        str(sound),
+        "-shortest",
+        "-c:v",
+        "libx264",
+        "-preset",
+        "ultrafast",
+        "-c:a",
+        "copy",
+        str(home / "talk.mov"),
+    )
+    t = np.arange(16 * RATE) / RATE
+    write_sound(home / "song.wav", 0.3 * np.sin(2 * np.pi * 300 * t), 0.3 * np.cos(1900 * t))
+    project = project_with(home / "talk.mov", home / "song.wav")
+    edit(
+        project,
+        insert(0, 480),
+        {"op": "add_music", "media": "m2", "out": 480, "gain_db": -12, "duck_db": 10},
+    )
+    result = run(project)
+    report = result["sound"]
+    assert report["integrated_lufs"] == pytest.approx(-15, abs=1)
+    assert report["true_peak_dbtp"] <= -1.0
+    assert report["music"][0]["db_under_speech"] == pytest.approx(
+        22, abs=4
+    )  # by power, not loudness
+    left = read_sound(Path(result["output"]))[:, 0]
+    tone = np.sin(2 * np.pi * 300 * t)
+
+    def music(a: float, b: float) -> float:
+        part = np.s_[int(a * RATE) : int(b * RATE)]
+        return 20 * np.log10(abs(2 * np.mean(left[part] * tone[part])) + 1e-9)
+
+    quiet, talking = music(7.0, 7.6), music(5.0, 5.6)
+    assert quiet - talking == pytest.approx(10, abs=2)
+
+
+def test_stereo_is_not_measured_as_mono(home: Path) -> None:
+    rng = np.random.default_rng(2)
+    wide = write_sound(home / "wide.wav", rng.normal(0, 0.05, RATE * 6),
+                       rng.normal(0, 0.05, RATE * 6))  # fmt: skip
+    stereo = measure(("-i", str(wide)), home / "log", home)["integrated_lufs"]
+    ffmpeg("-i", str(wide), "-ac", "1", str(home / "mono.wav"))
+    said = subprocess.run(["ffmpeg", "-i", str(home / "mono.wav"), "-af", "ebur128", "-f", "null",
+                           "-"], capture_output=True, text=True, check=True).stderr  # fmt: skip
+    mono = float(said.rpartition("I:")[2].split()[0])
+    assert stereo is not None and stereo - mono > 2.5
+
+
+HDR = {"HLG": "arib-std-b67", "PQ": "smpte2084"}
+
+
+def hdr_patches(path: Path, kind: str) -> Path:
+    """Gray bars at 0, 18 % gray (26 nits), diffuse white (203 nits) and a 1000 nit highlight."""
+    code = {"PQ": [0.0, 0.3823, 0.5807, 0.7518], "HLG": [0.0, 0.3800, 0.7500, 1.0]}[kind]
+    bars = np.repeat(np.array([64 + 876 * c for c in code]), W // 4)
+    y = np.tile(bars, (H, 1)).astype("<u2").tobytes()
+    chroma = np.full(W * H // 2, 512, "<u2").tobytes()
+    raw = path.with_suffix(".raw")
+    raw.write_bytes((y + chroma) * 60)
+    ffmpeg("-f", "rawvideo", "-pix_fmt", "yuv420p10le", "-s", f"{W}x{H}", "-r", "30", "-i",
+           str(raw), "-c:v", "libx265", "-preset", "ultrafast", "-x265-params", "log-level=none",
+           "-crf", "10", "-vf", f"setparams=color_primaries=bt2020:color_trc={HDR[kind]}:"
+           "colorspace=bt2020nc:range=tv", str(path))  # fmt: skip
+    raw.unlink()
+    return path
+
+
+def luma10(path: Path) -> list[float]:
+    raw = ffmpeg("-i", str(path), "-map", "0:v:0", "-frames:v", "1", "-f", "rawvideo",
+                 "-pix_fmt", "yuv420p10le", "-")  # fmt: skip
+    y = np.frombuffer(raw, "<u2")[: W * H].reshape(H, W)
+    return [float(y[H // 2, W // 8 + W // 4 * n] - 64) / 876 for n in range(4)]
+
+
+@pytest.mark.parametrize("kind", ["HLG", "PQ"])
+def test_hdr_becomes_good_sdr(home: Path, kind: str) -> None:
+    project = project_with(hdr_patches(home / "hdr.mp4", kind))
+    assert project.timeline().media["m1"].hdr == kind
+    edit(project, insert(0, 30))
+    file = output(project)
+    black, gray, white, bright = luma10(file)
+    assert black < 0.02 and 0.35 < gray < 0.55
+    assert 0.75 < white < 0.97 and white < bright <= 1.01  # highlights keep some detail
+    info, _ = project.probe_cached(file)
+    assert info.hdr is None
+
+
+@pytest.mark.parametrize(("kind", "target"), [("HLG", "HLG"), ("PQ", "PQ"), ("PQ", "HLG")])
+def test_hdr_stays_hdr(home: Path, kind: str, target: str) -> None:
+    project = project_with(hdr_patches(home / "hdr.mp4", kind))
+    edit(
+        project,
+        {"op": "set_dynamic_range", "hdr": target},
+        insert(0, 30),
+        {"op": "add_title", "start": 15, "frames": 10, "lines": ["HDR"]},
+    )
+    file = output(project)
+    info, _ = project.probe_cached(file)
+    assert info.hdr == target
+    expected = {"PQ": [0.0, 0.3823, 0.5807, 0.7518], "HLG": [0.0, 0.3800, 0.7500, 1.0]}[target]
+    assert luma10(file) == pytest.approx(expected, abs=0.04)
+
+
+def test_sdr_white_in_an_hdr_project(home: Path) -> None:
+    project = project_with(picture(f"color=white:s={W}x{H}:r=30", home / "white.mp4", 2))
+    edit(project, {"op": "set_dynamic_range", "hdr": "HLG"}, insert(0, 30))
+    assert luma10(output(project))[1] == pytest.approx(0.75, abs=0.04)

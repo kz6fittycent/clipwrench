@@ -1,11 +1,28 @@
 """Edit operations. A batch is applied to a copy: all of it works, or nothing changes."""
 
+from collections.abc import Sequence
+from fractions import Fraction
 from typing import Annotated, Literal
 
 from pydantic import Field, ValidationError
 
 from clipwrench.core.errors import UserError
-from clipwrench.core.timeline import Clip, Frame, Gain, Marker, Model, Music, Pacing, Timeline
+from clipwrench.core.timeline import (
+    Blur,
+    Clip,
+    Color,
+    Frame,
+    Gain,
+    Line,
+    Marker,
+    Model,
+    Music,
+    Pacing,
+    Share,
+    Timeline,
+    Title,
+    Zoom,
+)
 
 
 class InsertClip(Model):
@@ -40,7 +57,7 @@ class MoveClip(Model):
 
 class Remove(Model):
     op: Literal["remove"]
-    id: str = Field(description="A clip or music ID")
+    id: str = Field(description="A clip, music or title ID")
 
 
 class SetGain(Model):
@@ -55,15 +72,69 @@ class AddMusic(Model):
     start: Frame = 0
     start_in: Frame = Field(default=0, alias="in")
     out: Annotated[int, Field(gt=0, strict=True)]
-    gain_db: Gain = -20.0
+    gain_db: Gain = Field(default=-20.0, description="Relative to the speech; 0 is as loud")
     fade_in: Frame = 0
     fade_out: Frame = 0
+    duck_db: Annotated[float, Field(ge=0, le=40, description="Extra dB lower during speech")] = 0.0
 
 
 class AddMarker(Model):
     op: Literal["add_marker"]
     frame: Frame
     label: Annotated[str, Field(min_length=1, max_length=200)]
+
+
+class AdjustClip(Model):
+    """Leave out what should stay as it is."""
+
+    op: Literal["adjust_clip"]
+    id: str
+    speed: Annotated[float, Field(ge=0.1, le=20, description="2 is twice as fast")] | None = None
+    zoom: Zoom | None = Field(default=None, description="scale 1 undoes it")
+    color: Color | None = Field(default=None, description="{} undoes it")
+    stabilize: bool | None = None
+    fade_in: Frame | None = Field(default=None, description="Frames, from black and silence")
+    fade_out: Frame | None = None
+    dissolve: Frame | None = Field(default=None, description="Frames, from the clip before")
+
+
+class BlurRegion(Model):
+    """Hide a plate, face, address or screen. Shares of the source picture, 0 to 1."""
+
+    op: Literal["blur_region"]
+    id: str
+    at: Frame = Field(description="Source frame where the box is right")
+    x: Share
+    y: Share
+    w: Annotated[float, Field(gt=0, le=1)]
+    h: Annotated[float, Field(gt=0, le=1)]
+    follow: bool = Field(default=True, description="Follow it through the clip")
+
+
+class ClearBlur(Model):
+    op: Literal["clear_blur"]
+    id: str
+
+
+class AddTitle(Model):
+    op: Literal["add_title"]
+    start: Frame = Field(description="Timeline frame")
+    frames: Annotated[int, Field(gt=0, strict=True)]
+    lines: Annotated[list[Line], Field(min_length=1, max_length=4)]
+    style: Literal["title", "lower_third", "corner"] = "title"
+    fade: Frame = Field(default=0, description="Frames to fade in and out")
+
+
+class SetLoudness(Model):
+    op: Literal["set_loudness"]
+    lufs: Annotated[float, Field(ge=-30, le=-9)] | None = Field(
+        description="Loudness of speech, normally -15; null leaves all levels as recorded"
+    )
+
+
+class SetDynamicRange(Model):
+    op: Literal["set_dynamic_range"]
+    hdr: Literal["HLG", "PQ"] | None = Field(description="null makes an SDR video")
 
 
 class SetPacing(Model):
@@ -83,12 +154,18 @@ Edit = Annotated[
     | SetGain
     | AddMusic
     | AddMarker
-    | SetPacing,
+    | SetPacing
+    | AdjustClip
+    | BlurRegion
+    | ClearBlur
+    | AddTitle
+    | SetLoudness
+    | SetDynamicRange,
     Field(discriminator="op"),
 ]
 
 
-def _find(items: list[Clip] | list[Music], item_id: str) -> int | None:
+def _find(items: Sequence[Clip | Music | Title], item_id: str) -> int | None:
     return next((i for i, item in enumerate(items) if item.id == item_id), None)
 
 
@@ -130,9 +207,10 @@ def _apply(timeline: Timeline, edit: Edit) -> None:
                     f"offset {edit.offset} is outside clip {clip.id}.",
                     f"It has {clip.frames} frames, so use 1 to {clip.frames - 1}.",
                 )
-            middle = clip.start_in + edit.offset
-            tail = clip.model_copy(update={"id": _new_id(timeline, "c"), "start_in": middle})
-            video[i : i + 1] = [clip.model_copy(update={"out": middle}), tail]
+            middle = clip.start_in + int(edit.offset * clip.rate)
+            new = {"id": _new_id(timeline, "c"), "start_in": middle, "fade_in": 0, "dissolve": 0}
+            tail = clip.model_copy(update=new)
+            video[i : i + 1] = [clip.model_copy(update={"out": middle, "fade_out": 0}), tail]
         case MoveClip():
             clip = video.pop(_clip_index(timeline, edit.id))
             if edit.index > len(video):
@@ -140,8 +218,11 @@ def _apply(timeline: Timeline, edit: Edit) -> None:
             video.insert(edit.index, clip)
         case Remove():
             music = _find(timeline.music, edit.id)
+            title = _find(timeline.titles, edit.id)
             if music is not None:
                 del timeline.music[music]
+            elif title is not None:
+                del timeline.titles[title]
             else:
                 del video[_clip_index(timeline, edit.id)]
         case SetGain():
@@ -158,6 +239,37 @@ def _apply(timeline: Timeline, edit: Edit) -> None:
         case AddMarker():
             timeline.markers.append(Marker(frame=edit.frame, label=edit.label))
             timeline.markers.sort(key=lambda marker: marker.frame)
+        case AdjustClip():
+            i = _clip_index(timeline, edit.id)
+            fields = edit.model_dump(exclude={"op", "id"}, exclude_none=True)
+            if edit.speed is not None:
+                speed = Fraction(edit.speed).limit_denominator(100)
+                if speed.numerator > 100:
+                    speed = Fraction(round(edit.speed))
+                fields["speed"] = (speed.numerator, speed.denominator)
+            if edit.zoom and edit.zoom.scale == 1 and not edit.zoom.fill:
+                fields["zoom"] = None
+            if edit.color and edit.color == Color():
+                fields["color"] = None
+            video[i] = Clip.model_validate({**video[i].model_dump(), **fields})
+        case BlurRegion():
+            i = _clip_index(timeline, edit.id)
+            if not video[i].start_in <= edit.at < video[i].out:
+                raise UserError(
+                    f"source frame {edit.at} is not in clip {edit.id}.",
+                    f"Use {video[i].start_in} to {video[i].out - 1}.",
+                )
+            video[i].blur.append(Blur.model_validate(edit.model_dump(exclude={"op", "id"})))
+        case ClearBlur():
+            video[_clip_index(timeline, edit.id)].blur = []
+        case AddTitle():
+            fields = edit.model_dump(exclude={"op"})
+            timeline.titles.append(Title.model_validate({"id": _new_id(timeline, "t"), **fields}))
+            timeline.titles.sort(key=lambda title: title.start)
+        case SetLoudness():
+            timeline.loudness = edit.lufs
+        case SetDynamicRange():
+            timeline.format.hdr = edit.hdr
         case SetPacing():
             timeline.pacing = edit.pacing
 

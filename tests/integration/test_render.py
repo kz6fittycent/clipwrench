@@ -163,7 +163,8 @@ def test_music_gain_fades_and_position(footage: dict[str, Path], home: Path) -> 
     )
     revision = project.timeline().revision
     _, tone_id = project.add_media(revision, "tone.wav")
-    edit(project, {"op": "insert_clip", "media": "m1", "in": 1, "out": 29},
+    edit(project, {"op": "set_loudness", "lufs": None},
+         {"op": "insert_clip", "media": "m1", "in": 1, "out": 29},
          {"op": "insert_clip", "media": "m1", "in": 31, "out": 59},
          {"op": "insert_clip", "media": "m1", "in": 61, "out": 89},
          {"op": "insert_clip", "media": "m1", "in": 91, "out": 119},
@@ -184,8 +185,8 @@ def test_encoder_that_fails_midway_falls_back(
     real = encoders.choose_encoder
     broken = Encoder("broken_gpu", "h264")
 
-    def choose(skip: frozenset[str] = frozenset()) -> tuple:
-        return real(skip) if "broken_gpu" in skip else (broken, [])
+    def choose(skip: frozenset[str] = frozenset(), hdr: bool = False) -> tuple:
+        return real(skip, hdr) if "broken_gpu" in skip else (broken, [])
 
     monkeypatch.setattr(encoders, "choose_encoder", choose)
     result = run(project)

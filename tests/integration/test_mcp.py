@@ -57,6 +57,7 @@ def test_folder_to_finished_render(home: Path, footage: dict[str, Path]) -> None
                 "width": 640,
                 "height": 360,
                 "fps": "60",
+                "hdr": None,
             }
             ids = {f["file"]: f["media"] for f in scan["files"]}
             exact = ids["exact.mov"]

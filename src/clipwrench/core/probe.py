@@ -7,14 +7,14 @@ from dataclasses import asdict, dataclass
 from fractions import Fraction
 from itertools import pairwise
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from clipwrench.core.errors import UserError
 
 _STANDARD_RATES = [Fraction(n, d) for n, d in
                    ((24000, 1001), (24, 1), (25, 1), (30000, 1001), (30, 1), (48, 1), (50, 1),
                     (60000, 1001), (60, 1), (100, 1), (120, 1))]  # fmt: skip
-_HDR = {"smpte2084": "PQ", "arib-std-b67": "HLG"}
+_HDR: dict[str, Literal["HLG", "PQ"]] = {"smpte2084": "PQ", "arib-std-b67": "HLG"}
 
 
 @dataclass(frozen=True)
@@ -27,7 +27,7 @@ class MediaInfo:
     average_rate: Fraction | None
     variable_rate: bool
     rotation: int
-    hdr: str | None
+    hdr: Literal["HLG", "PQ"] | None
     audio_codec: str | None
     channels: int
     channel_layout: str

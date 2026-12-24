@@ -13,6 +13,7 @@ class Encoder:
     global_args: tuple[str, ...] = ()
     filter_suffix: str = "format=yuv420p"
     quality_args: tuple[str, ...] = ()
+    hdr: bool = False
 
 
 _VAAPI = ("-vaapi_device", VAAPI_DEVICE)
@@ -26,6 +27,23 @@ CANDIDATES: tuple[Encoder, ...] = (
     Encoder("hevc_qsv", "hevc", (), "format=nv12", ("-global_quality", "20")),
     Encoder("libx264", "h264", (), "format=yuv420p", ("-preset", "medium", "-crf", "18")),
     Encoder("libx265", "hevc", (), "format=yuv420p", ("-preset", "medium", "-crf", "20")),
+    Encoder("hevc_nvenc", "hevc", (), "format=p010le", (*_NVENC_Q, "-profile:v", "main10"), True),
+    Encoder(
+        "hevc_vaapi",
+        "hevc",
+        _VAAPI,
+        "format=p010,hwupload",
+        ("-qp", "20", "-profile:v", "main10"),
+        True,
+    ),
+    Encoder(
+        "libx265",
+        "hevc",
+        (),
+        "format=yuv420p10le",
+        ("-preset", "medium", "-crf", "20", "-profile:v", "main10"),
+        True,
+    ),
 )
 
 
@@ -55,12 +73,12 @@ def test_encoder(encoder: Encoder) -> EncoderTest:
 
 
 def choose_encoder(
-    skip: frozenset[str] = frozenset(), codec: str | None = None
+    skip: frozenset[str] = frozenset(), hdr: bool = False
 ) -> tuple[Encoder | None, list[EncoderTest]]:
     """The first encoder that really works, leaving out any that failed during this job."""
     results: list[EncoderTest] = []
     for encoder in CANDIDATES:
-        if encoder.name in skip or codec not in (None, encoder.codec):
+        if encoder.name in skip or encoder.hdr != hdr:
             continue
         result = test_encoder(encoder)
         results.append(result)

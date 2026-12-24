@@ -9,14 +9,16 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from clipwrench.core import encoders, render_plan
+from clipwrench.core import encoders, render_plan, titles
 from clipwrench.core.encoders import Encoder
 from clipwrench.core.errors import UserError
 from clipwrench.core.probe import fingerprint
-from clipwrench.core.project import Project
-from clipwrench.core.render_plan import Piece
+from clipwrench.core.project import Project, write_atomic
+from clipwrench.core.render_plan import Piece, Prepared
 from clipwrench.core.renders import PREVIEW_HEIGHT
 from clipwrench.core.timeline import Timeline
+from clipwrench.core.titles import Drawn
+from clipwrench.worker.mix import measure, raw_input
 from clipwrench.worker.process import FfmpegError, run_ffmpeg
 
 SAMPLE_BYTES = 8  # stereo, 32-bit float
@@ -110,6 +112,7 @@ def _make_audio(piece: Piece, ctx: _Context) -> None:
 
 def _sources(project: Project, timeline: Timeline) -> dict[str, Path]:
     used = {c.media for c in timeline.video} | {m.media for m in timeline.music}
+    used |= {timeline.before.media} if timeline.before else set()
     paths: dict[str, Path] = {}
     for media_id in used:
         media = timeline.media[media_id]
@@ -130,12 +133,45 @@ def _check_space(project: Project, timeline: Timeline) -> None:
         )
 
 
+def _prepare(timeline: Timeline, index: int, source: Path, ctx: _Context) -> Prepared:
+    """Measure camera shake and follow blurred things. Both are kept for next time."""
+    clip = timeline.video[index]
+    shake = ""
+    if clip.stabilize:
+        shake, command = render_plan.detect_shake(timeline, index, source)
+        if not (ctx.cache / shake).exists():
+            run_ffmpeg(command, ctx.log, ctx.cache)
+            _finish(ctx.cache / f"part-{shake}", ctx.cache / shake)
+    for number, blur in enumerate(clip.blur):
+        name = render_plan.track_key(timeline, index, number)
+        saved = ctx.cache / f"{name}.json"
+        if not saved.exists():
+            from clipwrench.worker.track import blur_track
+
+            commands = ctx.cache / f"{name}.cmd"
+            media = timeline.media[clip.media]
+            made = blur_track(source, clip, media, timeline.format, blur, commands, number)
+            write_atomic(saved, json.dumps(made))
+        for first, last in json.loads(saved.read_text())["lost"][:5]:
+            a, b = (max(n - clip.lead, 0) for n in (first, last))
+            at = timeline.starts()[index]
+            if first - clip.lead < clip.frames and last > clip.lead:
+                ctx.warnings.append(
+                    f"{timeline.describe(index)}: the blur may have lost what it follows between "
+                    f"timeline frames {at + a} and {at + min(b, clip.frames)}. Look at them with "
+                    "view_frames, and add another blur_region there if needed."
+                )
+    return Prepared(shake, tuple(render_plan.known_tracks(timeline, index, ctx.cache)))
+
+
 def _render_with(encoder: Encoder, timeline: Timeline, sources: dict[str, Path],
+                 pictures: dict[str, Drawn], prepared: list[Prepared],
                  ctx: _Context) -> list[Piece]:  # fmt: skip
     version = encoders.ffmpeg_version()
     pieces, done = [], 0
     for index, clip in enumerate(timeline.video):
-        piece = render_plan.video_piece(timeline, index, sources[clip.media], encoder, version)
+        piece = render_plan.video_piece(timeline, index, sources, encoder, version, pictures,
+                                        prepared[index])  # fmt: skip
         try:
             _make_video(piece, ctx, done, timeline.frames)
         except FfmpegError as exc:
@@ -145,6 +181,50 @@ def _render_with(encoder: Encoder, timeline: Timeline, sources: dict[str, Path],
         done += clip.frames
         ctx.progress(done / timeline.frames)
     return pieces
+
+
+def _make_mix(timeline: Timeline, sources: dict[str, Path], ctx: _Context
+              ) -> dict[str, Any]:  # fmt: skip
+    """All sound of the timeline, at its final levels, in part-mix.f32."""
+    from clipwrench.worker import mix
+
+    cache, rate = ctx.cache, timeline.format.audio_rate
+    speech = [render_plan.clip_audio(timeline, i, sources[c.media])
+              for i, c in enumerate(timeline.video)]  # fmt: skip
+    music = [render_plan.music_audio(timeline, m, sources[m.media]) for m in timeline.music]
+    for piece in (*speech, *music):
+        _make_audio(piece, ctx)
+    joined = cache / "part-speech.f32"
+    with joined.open("wb") as out:
+        for piece in speech:
+            with (cache / piece.file).open("rb") as file:
+                shutil.copyfileobj(file, out, 1 << 20)
+
+    def loudness(path: Path) -> float | None:
+        if timeline.loudness is None or path.stat().st_size < rate * SAMPLE_BYTES // 2:
+            return None
+        return mix.measure(mix.raw_input(path, rate), ctx.log, cache)["integrated_lufs"]
+
+    voice = loudness(joined)
+    tracks = [mix.Track(m, cache / p.file, loudness(cache / p.file))
+              for m, p in zip(timeline.music, music, strict=True)]  # fmt: skip
+    return mix.mix(joined, voice, tracks, timeline.format, timeline.loudness,
+                   cache / "part-mix.f32")  # fmt: skip
+
+
+def _drive(timeline: Timeline, mixed: Path, expected: float | None, ctx: _Context) -> float:
+    """Taming peaks costs loudness. Find the gain that gives it back, by measuring."""
+    drive = 0.0
+    if expected is None:
+        return drive
+    rate = timeline.format.audio_rate
+    for _ in range(3):
+        chain = render_plan.limiter(timeline, drive, -1.5)
+        got = measure(raw_input(mixed, rate), ctx.log, ctx.cache, chain)["integrated_lufs"]
+        if got is None or expected - got < 0.3 or drive > 4:
+            break
+        drive += (expected - got) * 1.3
+    return drive
 
 
 def _verify(path: Path, timeline: Timeline) -> dict[str, Any]:
@@ -196,53 +276,60 @@ def render(project: Project, revision: int, output_name: str, log: Path,
         stale.unlink()
     ctx = _Context(cache, log, lambda share: progress(share * 0.95))
 
+    fmt = timeline.format
+    pictures = {t.id: titles.draw(t, fmt.width, fmt.height) for t in timeline.titles}
+    for picture in pictures.values():
+        (cache / picture.name).write_bytes(picture.png)
+    prepared = [_prepare(timeline, i, sources[c.media], ctx) for i, c in enumerate(timeline.video)]
+    doubts = list(ctx.warnings)
+
     failed: dict[str, str] = {}
     while True:
-        encoder, _ = encoders.choose_encoder(frozenset(failed))
+        encoder, _ = encoders.choose_encoder(frozenset(failed), timeline.format.hdr is not None)
         if encoder is None:
             where, reason = next(reversed(failed.items()), ("", "no video encoder works here"))
             raise UserError(f"Every encoder failed; the last said: {reason}.",
                             "If other files render, this one is probably damaged.",
                             where, str(log))  # fmt: skip
         try:
-            pieces = _render_with(encoder, timeline, sources, ctx)
+            pieces = _render_with(encoder, timeline, sources, pictures, prepared, ctx)
             break
         except FfmpegError as exc:
             # All pieces must come from one encoder to join, so begin again with the next.
             failed[encoder.name] = f"{exc.reason} ({'; '.join(exc.__notes__)})"
             ctx.made = ctx.reused = 0
-            ctx.warnings.clear()
+            ctx.warnings[:] = doubts
 
-    speech = [render_plan.clip_audio(timeline, i, sources[c.media])
-              for i, c in enumerate(timeline.video)]  # fmt: skip
-    music = [render_plan.music_audio(timeline, m, sources[m.media]) for m in timeline.music]
-    for piece in (*speech, *music):
-        _make_audio(piece, ctx)
-
-    list_file, joined = cache / "part-join.txt", cache / "part-speech.f32"
+    balance = _make_mix(timeline, sources, ctx)
+    list_file, mixed = cache / "part-join.txt", cache / "part-mix.f32"
     list_file.write_text(render_plan.concat_list(pieces, timeline.format))
-    with joined.open("wb") as out:
-        for piece in speech:
-            with (cache / piece.file).open("rb") as file:
-                shutil.copyfileobj(file, out, 1 << 20)
-    tracks = [(m, p.file) for m, p in zip(timeline.music, music, strict=True)]
-    command = render_plan.join_command(timeline, list_file.name, joined.name, tracks)
     final = project.output / output_name
     final.parent.mkdir(exist_ok=True)
     part = final.with_name(f".{final.name}.part")
+    limit, drive = -1.5, _drive(timeline, mixed, balance.pop("expected_lufs"), ctx)
     try:
-        run_ffmpeg((*command, str(part.absolute())), log, cache)
-        checked = _verify(part, timeline)
+        while True:
+            command = render_plan.join_command(
+                timeline, list_file.name, mixed.name, drive, limit)  # fmt: skip
+            run_ffmpeg((*command, str(part.absolute())), log, cache)
+            checked = _verify(part, timeline)
+            sound = measure(("-i", str(part.absolute())), log, cache)
+            peak = sound["true_peak_dbtp"]
+            if peak is None or peak <= -1.0 or limit < -6:
+                break
+            limit -= peak + 1.2  # coding the sound can push peaks up: go lower and check again
     except FfmpegError as exc:
+        part.unlink(missing_ok=True)
         raise UserError(f"Joining the clips failed: {exc.reason}.", "Start the render again.",
                         log=str(log)) from exc  # fmt: skip
     finally:
-        joined.unlink(missing_ok=True)
         list_file.unlink(missing_ok=True)
+        (cache / "part-speech.f32").unlink(missing_ok=True)
+        mixed.unlink(missing_ok=True)
     _finish(part, final)
     return {
         "output": str(final), "revision": revision, "encoder": encoder.name,
         "encoders_failed": failed, "pieces_rendered": ctx.made, "pieces_reused": ctx.reused,
-        "warnings": ctx.warnings,
+        "warnings": ctx.warnings, "sound": {**sound, **balance},
         **checked,
     }  # fmt: skip

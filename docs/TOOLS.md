@@ -227,9 +227,43 @@ See exact frames, large. To see motion, ask for several frames close together.
 - `start`: integer, default `0`.
 - `in`: integer, default `0`.
 - `out`: integer, required.
-- `gain_db`: number (-60 to 24), default `-20.0`.
+- `gain_db`: number (-60 to 24), default `-20.0`. Relative to the speech; 0 is as loud
 - `fade_in`: integer, default `0`.
 - `fade_out`: integer, default `0`.
+- `duck_db`: number (0 to 40), default `0.0`. Extra dB lower during speech
+
+## add_title
+
+- `start`: integer, required. Timeline frame
+- `frames`: integer, required.
+- `lines`: list of string, required.
+- `style`: `title` or `lower_third` or `corner`, default `'title'`.
+- `fade`: integer, default `0`. Frames to fade in and out
+
+## adjust_clip
+
+- `id`: string, required.
+- `speed`: number, default `None`.
+- `zoom`: value, default `None`. scale 1 undoes it
+- `color`: value, default `None`. {} undoes it
+- `stabilize`: boolean, default `None`.
+- `fade_in`: integer, default `None`. Frames, from black and silence
+- `fade_out`: integer, default `None`.
+- `dissolve`: integer, default `None`. Frames, from the clip before
+
+## blur_region
+
+- `id`: string, required.
+- `at`: integer, required. Source frame where the box is right
+- `x`: number (0 to 1), required.
+- `y`: number (0 to 1), required.
+- `w`: number, required.
+- `h`: number, required.
+- `follow`: boolean, default `True`. Follow it through the clip
+
+## clear_blur
+
+- `id`: string, required.
 
 ## insert_clip
 
@@ -246,12 +280,20 @@ See exact frames, large. To see motion, ask for several frames close together.
 
 ## remove
 
-- `id`: string, required. A clip or music ID
+- `id`: string, required. A clip, music or title ID
+
+## set_dynamic_range
+
+- `hdr`: `HLG` or `PQ`, required. null makes an SDR video
 
 ## set_gain
 
 - `id`: string, required. A clip or music ID
 - `gain_db`: number (-60 to 24), required.
+
+## set_loudness
+
+- `lufs`: number, required. Loudness of speech, normally -15; null leaves all levels as recorded
 
 ## set_pacing
 

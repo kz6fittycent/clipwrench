@@ -9,6 +9,7 @@ from clipwrench.core.errors import UserError
 
 SCHEMA_VERSION = 1
 Frame = Annotated[int, Field(ge=0, strict=True)]
+Share = Annotated[float, Field(ge=0, le=1)]
 Pacing = Literal["relaxed", "brisk", "tight"]
 Gain = Annotated[float, Field(ge=-60, le=24)]
 
@@ -22,6 +23,7 @@ class Format(Model):
     height: Annotated[int, Field(ge=16, le=8192, multiple_of=2)] = 1080
     fps: tuple[Annotated[int, Field(gt=0)], Annotated[int, Field(gt=0)]] = (30, 1)
     audio_rate: Annotated[int, Field(ge=44100, le=96000)] = 48000
+    hdr: Literal["HLG", "PQ"] | None = Field(default=None, description="None makes an SDR video")
     auto: bool = Field(default=False, description="Adopt the format of the first video added")
 
     @property
@@ -39,6 +41,8 @@ class Media(Model):
     duration_us: Annotated[int, Field(gt=0)]
     has_video: bool
     has_audio: bool
+    hdr: Literal["HLG", "PQ"] | None = None
+    size: tuple[int, int] = (0, 0)
 
     def frames(self, fmt: Format) -> int:
         """Whole project frames available. 20 us forgives rounding in the container."""
@@ -65,14 +69,85 @@ class Span(Model):
         return self.out - self.start_in
 
 
+class Zoom(Model):
+    """Fill the frame with part of the picture."""
+
+    scale: Annotated[float, Field(ge=1, le=8, description="1 shows everything, 2 half as much")]
+    x: Share = Field(default=0.5, description="Center of the view, 0 left to 1 right")
+    y: Share = Field(default=0.5, description="Center of the view, 0 top to 1 bottom")
+    fill: bool = Field(default=False, description="Cut the edges off instead of adding bars")
+
+
+class Color(Model):
+    brightness: Annotated[float, Field(ge=-0.5, le=0.5)] = 0.0
+    contrast: Annotated[float, Field(ge=0.5, le=2)] = 1.0
+    saturation: Annotated[float, Field(ge=0, le=3)] = 1.0
+    kelvin: Annotated[int, Field(ge=2000, le=12000, description="Under 6500 is warmer")] = 6500
+
+
+class Blur(Model):
+    """Hide something, following it as it moves. The box is where it is at source frame `at`."""
+
+    at: Frame
+    x: Share = Field(description="Left edge, as a share of the picture's width")
+    y: Share = Field(description="Top edge, as a share of the picture's height")
+    w: Annotated[float, Field(gt=0, le=1)]
+    h: Annotated[float, Field(gt=0, le=1)]
+    follow: bool = True
+
+
 class Clip(Span):
     """A clip on the main track. Clips play in list order with no gaps."""
+
+    speed: tuple[Annotated[int, Field(gt=0, le=100)], Annotated[int, Field(gt=0, le=100)]] = (1, 1)
+    zoom: Zoom | None = None
+    color: Color | None = None
+    stabilize: bool = False
+    blur: list[Blur] = []
+    fade_in: Frame = 0
+    fade_out: Frame = 0
+    dissolve: Frame = Field(default=0, description="Frames of blending from the clip before")
+    # Only used by slice(): how much of the clip is outside the part being looked at.
+    lead: Frame = 0
+    tail: Frame = 0
+
+    @property
+    def rate(self) -> Fraction:
+        return Fraction(*self.speed)
+
+    @property
+    def whole(self) -> int:
+        """Timeline frames the full clip lasts."""
+        return max(int((self.out - self.start_in) / self.rate), 1)
+
+    @property
+    def frames(self) -> int:
+        return self.whole - self.lead - self.tail
+
+    def source_frame(self, frame: int) -> int:
+        """The source frame shown `frame` frames after this clip appears."""
+        return min(self.start_in + int((self.lead + frame) * self.rate), self.out - 1)
 
 
 class Music(Span):
     start: Frame = Field(description="Timeline frame where it begins")
     fade_in: Frame = 0
     fade_out: Frame = 0
+    duck_db: Annotated[float, Field(ge=0, le=40)] = 0.0
+
+
+Line = Annotated[str, Field(min_length=1, max_length=90, pattern=r"^[^\x00-\x1f\x7f]*$")]
+
+
+class Title(Model):
+    id: str
+    start: Frame = Field(description="Timeline frame where it appears")
+    frames: Annotated[int, Field(gt=0)]
+    lines: Annotated[list[Line], Field(min_length=1, max_length=4)]
+    style: Literal["title", "lower_third", "corner"] = "title"
+    fade: Frame = Field(default=0, description="Frames to fade in and out")
+    lead: Frame = 0
+    tail: Frame = 0
 
 
 class Marker(Model):
@@ -96,8 +171,13 @@ class Timeline(Model):
     media: dict[str, Media] = {}
     video: list[Clip] = []
     music: list[Music] = []
+    titles: list[Title] = []
+    loudness: Annotated[float, Field(ge=-30, le=-9)] | None = Field(
+        default=-15.0, description="LUFS that speech is brought to; none leaves levels alone"
+    )
     markers: list[Marker] = []
     history: History = History()
+    before: Clip | None = Field(default=None, exclude=True)
 
     @property
     def frames(self) -> int:
@@ -126,17 +206,30 @@ class Timeline(Model):
         """The clip index and source frame shown at a timeline frame."""
         for index, start in enumerate(self.starts()):
             if start <= frame < start + self.video[index].frames:
-                return index, self.video[index].start_in + frame - start
+                return index, self.video[index].source_frame(frame - start)
         raise UserError(f"Frame {frame} is not on the timeline.", f"It has {self.frames} frames.")
 
     def slice(self, first: int, last: int) -> "Timeline":
         """The part between two frames, as its own timeline."""
-        part = self.model_copy(deep=True, update={"video": [], "music": [], "markers": []})
+        part = self.model_copy(
+            deep=True, update={"video": [], "music": [], "titles": [], "markers": []}
+        )
         for clip, start in zip(self.video, self.starts(), strict=True):
             a, b = max(first - start, 0), min(last - start, clip.frames)
             if a < b:
-                span = {"start_in": clip.start_in + a, "out": clip.start_in + b}
+                span = {"lead": clip.lead + a, "tail": clip.tail + clip.frames - b}
                 part.video.append(clip.model_copy(update=span))
+                # A dissolve still needs the clip before, which is no longer in the list.
+                if len(part.video) == 1:
+                    part.before = self._previous(clip)
+        for title in self.titles:
+            shown = title.frames - title.lead - title.tail
+            a, b = max(first - title.start, 0), min(last - title.start, shown)
+            if a < b:
+                part.titles.append(title.model_copy(update={
+                    "start": max(title.start - first, 0), "lead": title.lead + a,
+                    "tail": title.tail + shown - b,
+                }))  # fmt: skip
         for item in self.music:
             a, b = max(first - item.start, 0), min(last - item.start, item.frames)
             if a < b:
@@ -148,6 +241,13 @@ class Timeline(Model):
                                     b - a - min(max(item.fade_in - a, 0), b - a)),
                 }))  # fmt: skip
         return part
+
+    def _previous(self, clip: Clip) -> Clip | None:
+        index = self.video.index(clip)
+        return self.video[index - 1] if index else self.before
+
+    def previous(self, index: int) -> Clip | None:
+        return self.video[index - 1] if index else self.before
 
     def problems(self) -> list[str]:
         """Everything that would stop this timeline from rendering, in plain words."""
@@ -174,7 +274,22 @@ class Timeline(Model):
                 found.append(f"Music {item.id} starts after the video ends. Move it earlier.")
             if item.fade_in + item.fade_out > item.frames:
                 found.append(f"Music {item.id}: its fades are longer than the music. Shorten them.")
-        ids = [span.id for _, span in spans]
+        for index, clip in enumerate(self.video):
+            where = self.describe(index)
+            if clip.fade_in + clip.fade_out > clip.whole or clip.dissolve > clip.whole:
+                found.append(f"{where}: its fades are longer than the clip. Shorten them.")
+            if clip.dissolve and self.previous(index) is None:
+                found.append(f"{where}: the first clip has nothing to dissolve from. Use fade_in.")
+            if clip.color and self.format.hdr:
+                found.append(f"{where}: color changes only work in SDR projects. Remove them.")
+        for title in self.titles:
+            name = f"Title {title.id} ({title.lines[0][:30]}) at {self.timecode(title.start)}"
+            end = title.start + title.frames - title.lead - title.tail
+            if end > self.frames > 0:
+                found.append(f"{name}: goes on {end - self.frames} frames after the video ends.")
+            if 2 * title.fade > title.frames:
+                found.append(f"{name}: its fades are longer than the title. Shorten them.")
+        ids = [span.id for _, span in spans] + [title.id for title in self.titles]
         if len(ids) != len(set(ids)):
             found.append("Two items share an ID. Give each clip and music item its own.")
         return found

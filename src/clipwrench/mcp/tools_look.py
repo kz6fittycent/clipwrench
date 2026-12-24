@@ -2,14 +2,14 @@
 
 from fractions import Fraction
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from pydantic import Field
 
 from clipwrench.core import analysis, jobs, pictures
 from clipwrench.core.errors import UserError
 from clipwrench.core.paths import media_root
-from clipwrench.core.pictures import Shot
+from clipwrench.core.pictures import Shot, composed
 from clipwrench.core.project import Project
 from clipwrench.core.timeline import Format, Timeline
 from clipwrench.mcp.app import (
@@ -91,7 +91,8 @@ def project_open(project: ProjectId) -> dict[str, Any]:
 
 def _format(t: Timeline) -> dict[str, Any]:
     fmt = t.format
-    return {"width": fmt.width, "height": fmt.height, "fps": str(fmt.rate)}
+    return {"width": fmt.width, "height": fmt.height, "fps": str(fmt.rate),
+            "hdr": fmt.hdr}  # fmt: skip
 
 
 @tool(ADDS)
@@ -142,6 +143,7 @@ class _Pictures:
         self.whole = source == "timeline"
         self.shape = (t.format.width, t.format.height)
         self.path: Path | None = None
+        self.hdr: Literal["HLG", "PQ"] | None = None
         if self.whole:
             self.total = t.frames
         elif source in t.media:
@@ -159,7 +161,7 @@ class _Pictures:
 
     def _use(self, path: Path) -> None:
         info, _ = self.project.probe_cached(path)
-        self.path, self.shape = path, (info.width, info.height)
+        self.path, self.shape, self.hdr = path, (info.width, info.height), info.hdr
         self.total = int((info.duration_us + 20) * self.timeline.format.rate / 1_000_000)
 
     def shot(self, frame: int, label: bool = False) -> Shot:
@@ -168,11 +170,9 @@ class _Pictures:
             raise UserError(f"Frame {frame} doesn't exist.", f"Use 0 to {self.total - 1}.")
         text = f"{t.timecode(frame).partition('+')[0]}  f{frame}" if label else ""
         if self.path:
-            return Shot(self.path, frame, text)
-        index, at = t.locate(frame)
-        clip = t.video[index]
-        path = self.project.media_path(t.media[clip.media].path)
-        return Shot(path, at, f"{text}  {clip.id}" if label else "")
+            return Shot(self.path, frame, text, self.hdr)
+        clip = t.video[t.locate(frame)[0]]
+        return composed(self.project, t, frame, f"{text}  {clip.id}" if label else "")
 
 
 @tool(READS)

@@ -1,7 +1,6 @@
 """Loudness, levels and tempo."""
 
 import os
-import re
 from pathlib import Path
 from typing import Any
 
@@ -9,6 +8,7 @@ import numpy as np
 
 from clipwrench.core.analysis import STEP
 from clipwrench.core.errors import UserError
+from clipwrench.worker.mix import measure
 from clipwrench.worker.process import FfmpegError, run_ffmpeg
 
 SPEECH_RATE = 16000
@@ -45,20 +45,7 @@ def save_levels(audio: Samples, path: Path) -> None:
 
 
 def loudness(source: Path, work: Path, log: Path) -> dict[str, float | None]:
-    """Measured in stereo, as it will be delivered: a mono mix reads about 3 dB lower."""
-    said = run_ffmpeg(
-        ("ffmpeg", "-nostdin", "-hide_banner", "-nostats", "-v", "info", "-i", str(source),
-         "-map", "0:a:0", "-af", "aformat=channel_layouts=stereo,ebur128=peak=true:framelog=quiet",
-         "-f", "null", "-"), log, work,
-    )  # fmt: skip
-    summary = "\n".join(said).rpartition("Summary:")[2]
-
-    def value(label: str) -> float | None:
-        found = re.search(rf"^\s*{label}:\s*(-?[\d.]+)", summary, re.MULTILINE)
-        return float(found[1]) if found else None
-
-    return {"integrated_lufs": value("I"), "loudness_range_lu": value("LRA"),
-            "true_peak_dbtp": value("Peak")}  # fmt: skip
+    return measure(("-i", str(source)), log, work)
 
 
 def tempo(audio: Samples) -> tuple[float | None, float]:

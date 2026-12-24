@@ -35,12 +35,6 @@ def write_atomic(path: Path, text: str) -> None:
     temp.replace(path)
 
 
-_HDR_REFUSAL = (
-    "it is HDR, which this version can't render with correct colors. "
-    "Export an SDR copy from the phone or camera app and use that."
-)
-
-
 @dataclass
 class Scanned:
     name: str
@@ -208,7 +202,8 @@ class Project:
         """Plain-language differences between two revisions."""
         a, b = (self._read(self._history_file(r)) for r in (old, new))
         lines: list[str] = []
-        for kind, before, after in (("clip", a.video, b.video), ("music", a.music, b.music)):
+        for kind, before, after in (("clip", a.video, b.video), ("music", a.music, b.music),
+                                    ("title", a.titles, b.titles)):  # fmt: skip
             was = {item.id: item for item in before}
             now = {item.id: item for item in after}
             lines += [f"removed {kind} {i}" for i in was if i not in now]
@@ -221,6 +216,8 @@ class Project:
             order = [i for i in was if i in now], [i for i in now if i in was]
             if order[0] != order[1]:
                 lines.append(f"{kind} order is now {', '.join(now)}")
+        if a.loudness != b.loudness:
+            lines.append(f"loudness {a.loudness} -> {b.loudness}")
         if a.pacing != b.pacing:
             lines.append(f"pacing {a.pacing} -> {b.pacing}")
         if a.markers != b.markers:
@@ -272,7 +269,7 @@ class Project:
                 info, mark = self.probe_cached(self.media_path(name))
             except UserError as exc:
                 return Scanned(name, None, None, "", str(exc))
-            return Scanned(name, None, info, mark, _HDR_REFUSAL if info.hdr else "")
+            return Scanned(name, None, info, mark, "")
 
         with ThreadPoolExecutor(6) as pool:
             found = list(pool.map(look, self.files()))
@@ -304,6 +301,8 @@ class Project:
             duration_us=info.duration_us,
             has_video=info.video_codec is not None,
             has_audio=info.audio_codec is not None,
+            hdr=info.hdr,
+            size=(info.width, info.height),
         )
         return media_id
 
@@ -311,8 +310,6 @@ class Project:
         """Probe a file and add it. Returns the new timeline and the media ID."""
         path = self.media_path(name)
         info, mark = self.probe_cached(path)
-        if info.hdr:
-            raise UserError(f"{name}: {_HDR_REFUSAL}", "")
         relative = str(path.relative_to(self.folder.resolve()))
         with self._locked(expected_revision) as current:
             for media_id, known in current.media.items():
