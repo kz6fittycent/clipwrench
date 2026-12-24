@@ -42,7 +42,7 @@ People restart sentences. Keep the last complete take and cut the earlier ones. 
 
 - Titles: one idea, a few words, up at least a second and longer for more words. `title` is large and centered, `lower_third` names a person or thing, `corner` is a small label. Each line is its own item in `lines`. A `fade` of about a third of a second looks calm.
 - Hard cuts are the default. Use a `dissolve` for a change of time or place, not between sentences.
-- `blur_region` takes a box in shares of the source picture, at one source frame where you can see it well. Put the box around the whole thing, with its edges. It is followed through the clip. Check it afterwards on several frames of a preview, and read the warnings: they say where it was out of the picture or lost.
+- `blur_region` takes a box in shares of the source picture, at one source frame where you can see it well. Put the box around the whole thing, with its edges. It is followed through that clip only: if the same thing shows in other clips, blur it there too. Check it afterwards on several frames of a preview, and read the warnings: they say where it was out of the picture or lost.
 - `stabilize` helps hand-held shots and crops the edges a little. `speed` changes sound too, so keep speech at 1.
 - HDR footage becomes a normal SDR video unless the user wants HDR: then use `set_dynamic_range`. Color changes only work in SDR.
 - For a thumbnail, read what is said around the frame. A shiny part may be the one that was thrown away.
