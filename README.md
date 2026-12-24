@@ -5,8 +5,7 @@
 adds titles and music, renders, checks its own work, and hands you a finished file. You can stay in the terminal the
 whole time.
 
-> **Early days.** Not in the Snap Store yet, so you have to build it yourself. The editing tools work. The terminal
-> interface does not exist yet.
+> **Early days.** Not in the Snap Store yet, so you have to build it yourself.
 
 ## What it does well
 
@@ -30,9 +29,10 @@ You need Linux with `snapd`, and [snapcraft](https://snapcraft.io/docs) to build
     snapcraft pack
     sudo snap install --dangerous ./clipwrench_*.snap
 
-1. Put your footage in a folder: `~/Videos/ClipWrench/my-video/`
-2. Connect your AI. For Claude Code: `claude mcp add clipwrench -- /snap/bin/clipwrench mcp`
-3. Ask: *"Edit the footage in my-video into a two minute video."*
+Then run `clipwrench`. It shows you, step by step, where to put your footage and how to connect your AI, and after that
+what the AI is doing. If something seems wrong, `clipwrench doctor` says what and how to fix it.
+
+Then ask your AI: *"Edit the footage in my-video into a two minute video."*
 
 The first time it listens to speech, it asks before downloading a 581 MB speech model.
 

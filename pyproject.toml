@@ -14,6 +14,9 @@ dependencies = [
     "onnxruntime>=1.20",
     "uvicorn>=0.31",
     "pillow>=12",
+    "textual>=8.2",
+    "typer>=0.20",
+    "jeepney>=0.9",
 ]
 
 [project.scripts]
@@ -50,7 +53,7 @@ strict = true
 files = ["src"]
 
 [[tool.mypy.overrides]]
-module = ["faster_whisper.*", "onnxruntime.*"]
+module = ["faster_whisper.*", "onnxruntime.*", "jeepney.*"]
 ignore_missing_imports = true
 
 [tool.importlinter]
@@ -59,7 +62,7 @@ root_package = "clipwrench"
 [[tool.importlinter.contracts]]
 name = "core imports nothing above it"
 type = "layers"
-layers = ["clipwrench.cli", "clipwrench.mcp", "clipwrench.worker", "clipwrench.core"]
+layers = ["clipwrench.cli", "clipwrench.mcp | clipwrench.tui", "clipwrench.worker", "clipwrench.core"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests/unit", "tests/integration"]

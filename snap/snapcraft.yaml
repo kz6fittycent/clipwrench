@@ -17,7 +17,7 @@ apps:
   clipwrench:
     command: bin/launch
     extensions: [gpu]
-    plugs: [home, opengl, network, network-bind]
+    plugs: [home, opengl, network, network-bind, desktop]
 
 parts:
   ffnvcodec:

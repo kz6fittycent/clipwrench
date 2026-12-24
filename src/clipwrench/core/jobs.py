@@ -25,7 +25,15 @@ CREATE TABLE IF NOT EXISTS jobs (
     project TEXT, attempts INTEGER NOT NULL DEFAULT 0,
     pid INTEGER, pid_start INTEGER, cancel INTEGER NOT NULL DEFAULT 0,
     result TEXT, error TEXT, created REAL NOT NULL, updated REAL NOT NULL
-)"""
+);
+CREATE TABLE IF NOT EXISTS clients (
+    pid INTEGER NOT NULL, pid_start INTEGER, name TEXT NOT NULL, version TEXT NOT NULL,
+    transport TEXT NOT NULL, first REAL NOT NULL, last REAL NOT NULL, PRIMARY KEY (pid, name)
+);
+CREATE TABLE IF NOT EXISTS activity (
+    id INTEGER PRIMARY KEY, time REAL NOT NULL, client TEXT NOT NULL, tool TEXT NOT NULL,
+    project TEXT, problem TEXT, seconds REAL NOT NULL
+);"""
 
 FINISHED = ("done", "failed", "cancelled")
 ACTIVE = ("queued", "running")
@@ -35,12 +43,12 @@ START_GRACE = 30.0  # seconds a queued job may exist before its worker reports i
 
 
 @contextmanager
-def _db() -> Iterator[sqlite3.Connection]:
+def database() -> Iterator[sqlite3.Connection]:
     con = sqlite3.connect(state_dir() / f"{APP_NAME}.sqlite3", timeout=10)
     try:
         con.row_factory = sqlite3.Row
         con.execute("PRAGMA journal_mode=WAL")
-        con.execute(_SCHEMA)
+        con.executescript(_SCHEMA)
         with con:
             yield con
     finally:
@@ -65,7 +73,7 @@ def process_start_time(pid: int) -> int | None:
 def create(kind: str, params: dict[str, Any], project: str | None = None) -> str:
     job_id = uuid.uuid4().hex[:12]
     now = time.time()
-    with _db() as con:
+    with database() as con:
         con.execute(
             "INSERT INTO jobs (id, kind, params, project, status, created, updated)"
             " VALUES (?,?,?,?,?,?,?)",
@@ -80,7 +88,7 @@ def update(job_id: str, **fields: Any) -> None:
         raise ValueError(f"unknown job fields: {fields.keys() - allowed}")
     fields["updated"] = time.time()
     sets = ", ".join(f"{name}=?" for name in fields)
-    with _db() as con:
+    with database() as con:
         con.execute(f"UPDATE jobs SET {sets} WHERE id=?", (*fields.values(), job_id))  # noqa: S608
 
 
@@ -98,13 +106,13 @@ def _with_real_status(row: sqlite3.Row) -> dict[str, Any]:
 
 
 def get(job_id: str) -> dict[str, Any] | None:
-    with _db() as con:
+    with database() as con:
         row = con.execute("SELECT * FROM jobs WHERE id=?", (job_id,)).fetchone()
     return _with_real_status(row) if row else None
 
 
 def recent(limit: int = 50, project: str | None = None) -> list[dict[str, Any]]:
-    with _db() as con:
+    with database() as con:
         rows = con.execute(
             "SELECT * FROM jobs WHERE ?1 IS NULL OR project=?1 ORDER BY created DESC LIMIT ?2",
             (project, limit),

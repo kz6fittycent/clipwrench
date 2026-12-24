@@ -58,3 +58,14 @@
 - **2026-12-23, `review` judges the finished file, not the plan.** It redraws each title and compares pixels, measures the
   sound, and listens at the cuts with Whisper and wav2vec2. Whisper alone only gives a "check", never a "problem".
 - **2026-12-23, the tool list may use 26,500 characters** (about 6,500 tokens). `timeline_edit` is a third of that.
+- **2026-12-23, the terminal screen only watches.** Editing is the AI's job. It reads the same database and project files as
+  everything else, once a second, so it works no matter which program started the work. It opens on the setup steps
+  until an AI has connected once.
+- **2026-12-23, the server notes who connects and which tools are used**, in the local database, for that screen: name of
+  the app, tool, project and any error, the last 2000 calls. Never the arguments, and nothing leaves the computer. If
+  noting fails, the tool still runs. An app on stdio counts as connected while its server process lives; one on HTTP, when
+  it made a call in the last two minutes.
+- **2026-12-23, `connect` shows instructions and changes nothing.** A strict snap can't write other apps' settings, and
+  shouldn't. Apps we have not run ourselves are marked so on screen.
+- **2026-12-23, the `desktop` interface** is there for one thing: asking the desktop's portal to open a folder. jeepney (MIT,
+  pure Python) sends that message.
