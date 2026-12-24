@@ -18,7 +18,6 @@ from tests.integration.test_render import edit, run
 
 W, H = 640, 360
 SMALL = Format(width=W, height=H, fps=(30, 1))
-LUMA = [0.2126, 0.7152, 0.0722]
 AWKWARD = [
     "Fuel: it's 100% \"done\"", "a,b;c [d] {e} \\n %{pts} $x", "Été à Zürich", "Привет, мир",
     "你好 日本 한국", "שלום עולם", "مرحبا بالعالم", "नमस्ते", "Fixed 🔧👍🏽🇺🇸❤️",
@@ -46,6 +45,14 @@ def gray_frames(path: Path, picked: list[int], width: int = W, height: int = H) 
     raw = ffmpeg("-i", str(path), "-map", "0:v:0", "-vf", f"select={choose},format=gray",
                  "-fps_mode", "passthrough", "-f", "rawvideo", "-")  # fmt: skip
     return np.frombuffer(raw, np.uint8).reshape(len(picked), height, width).astype(float)
+
+
+def rgb_frames(path: Path, picked: list[int]) -> np.ndarray:
+    choose = "+".join(f"eq(n\\,{n})" for n in picked)
+    raw = ffmpeg("-i", str(path), "-map", "0:v:0", "-vf",
+                 f"select={choose},scale=in_color_matrix=bt709,format=rgb24",
+                 "-fps_mode", "passthrough", "-f", "rawvideo", "-")  # fmt: skip
+    return np.frombuffer(raw, np.uint8).reshape(len(picked), H, W, 3).astype(float)
 
 
 def insert(first: int = 0, last: int = 90, media: str = "m1") -> dict:
@@ -95,7 +102,7 @@ def test_line_breaks_and_unknown_letters_are_refused(home: Path) -> None:
 
 
 def test_stills_show_what_will_be_rendered(home: Path) -> None:
-    project = project_with(picture(f"testsrc2=s={W}x{H}:r=30,hue=s=0.3", home / "a.mp4"),
+    project = project_with(picture(f"testsrc2=s={W}x{H}:r=30", home / "a.mp4"),
                            picture(f"mandelbrot=s={W}x{H}:r=30", home / "b.mp4"))  # fmt: skip
     edit(
         project,
@@ -110,9 +117,9 @@ def test_stills_show_what_will_be_rendered(home: Path) -> None:
     timeline = project.timeline()
     assert timeline.frames == 45 + 30
     picked = [0, 3, 20, 38, 44, 45, 50, 56, 60, 74]
-    rendered = gray_frames(output(project), picked)
+    rendered = rgb_frames(output(project), picked)
     shots = [pictures.composed(project, timeline, n) for n in picked]
-    stills = [np.asarray(Image.open(io.BytesIO(data)).convert("RGB"), float) @ LUMA
+    stills = [np.asarray(Image.open(io.BytesIO(data)).convert("RGB"), float)
               for data in pictures.frames(shots, timeline.format.rate)]  # fmt: skip
     for number, video, still in zip(picked, rendered, stills, strict=True):
         assert np.abs(video - still).mean() < 5, number

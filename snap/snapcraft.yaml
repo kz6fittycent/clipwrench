@@ -105,7 +105,14 @@ parts:
     plugin: nil
     source: .
     build-snaps: [astral-uv/latest/stable]
-    stage-packages: [python3.14-minimal, libpython3.14-stdlib, fonts-dejavu-core]
+    stage-packages:
+      - python3.14-minimal
+      - libpython3.14-stdlib
+      - fonts-dejavu-core
+      - fonts-noto-core
+      - fonts-noto-color-emoji
+      - fonts-noto-cjk
+      - libfribidi0
     override-build: |
       uv export --frozen --no-dev --no-emit-project -o requirements.txt
       uv pip install --python /usr/bin/python3 --target "$CRAFT_PART_INSTALL/app" \
@@ -115,3 +122,10 @@ parts:
         "$CRAFT_PART_INSTALL/usr/lib/python3.14"
       install -Dm755 snap/local/launch "$CRAFT_PART_INSTALL/bin/launch"
     build-packages: [python3]
+    # Titles use these fonts and no others. See core/titles.py.
+    override-prime: |
+      craftctl default
+      cd "$CRAFT_PRIME/usr/share/fonts"
+      find truetype/noto -type f ! -name NotoSans-Bold.ttf ! -name NotoColorEmoji.ttf \
+        ! -name 'NotoSans[ABDGHT]*-Bold.ttf' ! -name NotoSansSymbols2-Regular.ttf -delete
+      find opentype/noto -type f ! -name NotoSansCJK-Bold.ttc -delete

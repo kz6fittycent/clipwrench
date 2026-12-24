@@ -1,6 +1,7 @@
 # Building and testing
 
-You need [uv](https://docs.astral.sh/uv/), ffmpeg, espeak-ng and the DejaVu fonts. Node is needed for conformance tests.
+You need [uv](https://docs.astral.sh/uv/), ffmpeg, espeak-ng, and the DejaVu and
+Noto fonts (`fonts-dejavu-core fonts-noto-core fonts-noto-color-emoji fonts-noto-cjk`). Node is needed for conformance tests.
 
     uv sync
     uv run ruff format src tests && uv run ruff check src tests && uv run mypy && uv run lint-imports
