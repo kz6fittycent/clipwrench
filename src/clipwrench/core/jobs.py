@@ -42,13 +42,27 @@ MAX_ACTIVE = 20
 START_GRACE = 30.0  # seconds a queued job may exist before its worker reports in
 
 
+def _prepare(con: sqlite3.Connection) -> None:
+    """The first switch to WAL does not wait for others, whatever the timeout says. The screen and
+    an AI's server may both be first."""
+    give_up = time.monotonic() + 10
+    while True:
+        try:
+            con.execute("PRAGMA journal_mode=WAL")
+            con.executescript(_SCHEMA)
+            return
+        except sqlite3.OperationalError as exc:
+            if "locked" not in str(exc) or time.monotonic() > give_up:
+                raise
+            time.sleep(0.02)
+
+
 @contextmanager
 def database() -> Iterator[sqlite3.Connection]:
     con = sqlite3.connect(state_dir() / f"{APP_NAME}.sqlite3", timeout=10)
     try:
         con.row_factory = sqlite3.Row
-        con.execute("PRAGMA journal_mode=WAL")
-        con.executescript(_SCHEMA)
+        _prepare(con)
         with con:
             yield con
     finally:
