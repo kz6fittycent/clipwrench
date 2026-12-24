@@ -107,6 +107,15 @@ def test_misheard_words_are_corrected_in_place() -> None:
     assert (fixed[3].start, fixed[3].end) == (3, pytest.approx(4.8))
 
 
+def test_no_word_is_left_on_its_own() -> None:
+    said = "I have seen a lot of people install them that way, and that is not right"
+    words = [Word(n / 3, n / 3 + 0.3, w) for n, w in enumerate(said.split())]
+    groups = captions._spread(words, 4, 20)
+    assert [w for g in groups for w in g] == words
+    assert all(2 <= len(g) <= 4 and len(" ".join(w.text for w in g)) <= 20 for g in groups)
+    assert "way," in [g[-1].text for g in groups]  # breaks where the sentence does
+
+
 def test_a_name_in_the_lower_third_is_not_covered(film: Project) -> None:
     name = {"op": "add_title", "start": 30, "frames": 60, "lines": ["Sam"], "style": "lower_third"}
     edit(film, insert(0, 240), SAY, name)

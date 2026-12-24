@@ -146,6 +146,30 @@ def corrected(words: list[Word], fixes: list[Fix]) -> list[Word]:
     return words
 
 
+def _spread(phrase: list[Word], most: int, letters: int) -> list[list[Word]]:
+    """Divide a phrase evenly, so that its last word isn't left on its own."""
+    best: list[tuple[float, int]] = [(0.0, 0)]  # cost of the words so far, start of the last group
+    for end in range(1, len(phrase) + 1):
+        options = []
+        for start in range(max(end - most, 0), end):
+            text = " ".join(w.text for w in phrase[start:end])
+            if len(text) > letters and end - start > 1:
+                continue
+            cost = (max(letters - len(text), 0) / letters) ** 2 + 0.05
+            if end - start == 1 and len(phrase) > 1:
+                cost += 0.5
+            if end < len(phrase) and text[-1] in ",;:":
+                cost -= 0.8  # a natural place to break
+            options.append((best[start][0] + cost, start))
+        best.append(min(options))
+    groups, end = [], len(phrase)
+    while end:
+        start = best[end][1]
+        groups.append(phrase[start:end])
+        end = start
+    return groups[::-1]
+
+
 def on_screen(project: Project, timeline: Timeline) -> list[Shown]:
     """Every caption picture of the whole timeline. Work it out before slicing, so that a part
     shows the same words together as the finished video."""
@@ -157,15 +181,15 @@ def on_screen(project: Project, timeline: Timeline) -> list[Shown]:
     tall = timeline.format.height > timeline.format.width
     most, letters = (4, 20) if tall else (8, 40)
     rate = float(timeline.format.rate)
-    groups: list[list[Word]] = []
+    phrases: list[list[Word]] = []
     for word in words:
-        now = groups[-1] if groups else []
-        if (not now or len(now) == most or word.start - now[-1].end > 0.5
-                or len(" ".join(w.text for w in [*now, word])) > letters
-                or ends_sentence(now[-1].text)):  # fmt: skip
-            groups.append([word])
+        last_one = phrases[-1][-1] if phrases else None
+        if (last_one is None or word.start - last_one.end > 0.5
+                or ends_sentence(last_one.text)):  # fmt: skip
+            phrases.append([word])
         else:
-            now.append(word)
+            phrases[-1].append(word)
+    groups = [group for phrase in phrases for group in _spread(phrase, most, letters)]
     names = [(t.start, t.start + t.frames) for t in timeline.titles if t.style == "lower_third"]
     found: list[Shown] = []
     for number, group in enumerate(groups):
