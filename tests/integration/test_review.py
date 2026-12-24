@@ -89,6 +89,20 @@ def test_a_good_video_has_no_problems(talk: Project) -> None:
     assert report["frames"] == 281
 
 
+def test_a_finished_review_is_not_started_over(
+    talk: Project, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A long one is done long after the first call gave up waiting."""
+    from clipwrench.core import jobs, renders
+
+    edit(talk, *GOOD)
+    name = Path(run(talk)["output"]).name
+    monkeypatch.setattr(jobs, "spawn_worker", lambda _: 0)
+    first = renders.start_review(talk, name)
+    jobs.update(first, status="done", result="{}")
+    assert renders.start_review(talk, name) == first
+
+
 def test_clipped_word_is_found(talk: Project) -> None:
     edit(talk, insert(15, 158), insert(162, 300))
     word = next(w for w in analysis.load_speech(talk, talk.timeline().media["m1"], "en")[0]

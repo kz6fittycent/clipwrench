@@ -5,6 +5,7 @@ import re
 from pathlib import Path
 from typing import Any, Literal
 
+from clipwrench import __version__
 from clipwrench.core import jobs
 from clipwrench.core.errors import UserError
 from clipwrench.core.probe import fingerprint
@@ -94,5 +95,10 @@ def rendered_timeline(project: Project, made: dict[str, Any]) -> Timeline:
 
 def start_review(project: Project, output: str) -> str:
     made = made_file(project, output)
-    params = {"project": project.id, "output": output, "fingerprint": made["fingerprint"]}
+    params = {"project": project.id, "output": output, "fingerprint": made["fingerprint"],
+              "version": __version__}  # fmt: skip
+    # A long one finishes between two calls. The same file needs no second look.
+    for job in jobs.recent(200, project.id):
+        if job["kind"] == "review" and job["status"] == "done" and jobs.params_of(job) == params:
+            return str(job["id"])
     return jobs.submit("review", params, project.id)
