@@ -95,6 +95,15 @@ def made_file(project: Project, output: str) -> dict[str, Any]:
     return made
 
 
+def newest_file(project: Project) -> str:
+    """The last finished video of this edit."""
+    finished = [f for f in project.output.glob("*.mp4") if not f.name.startswith(".")
+                and _made_by(project, f.name) == project.id]  # fmt: skip
+    if not finished:
+        raise UserError("There is no finished file.", "Call render_start first.")
+    return max(finished, key=lambda f: f.stat().st_mtime).name
+
+
 def shrunk(timeline: Timeline) -> Timeline:
     """The same timeline at preview size."""
     shape = timeline.format

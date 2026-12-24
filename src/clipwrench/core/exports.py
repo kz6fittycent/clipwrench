@@ -22,7 +22,9 @@ def left_out(t: Timeline) -> list[str]:
         "color changes": sum(c.color is not None for c in clips),
         "blurs": sum(len(c.blur) for c in clips),
         "stabilizing": sum(c.stabilize for c in clips),
-        "dissolves and fades": sum(bool(c.dissolve or c.fade_in or c.fade_out) for c in clips),
+        "dissolves and fades": sum(
+            bool(c.dissolve or c.fade_in or c.fade_out or c.sound_in or c.sound_out) for c in clips
+        ),
         "music fades and ducking": sum(bool(m.fade_in or m.fade_out or m.duck_db) for m in music),
     }
     for name, used in counts.items():

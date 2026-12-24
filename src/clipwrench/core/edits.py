@@ -97,6 +97,8 @@ class AdjustClip(Model):
     stabilize: bool | None = None
     fade_in: Frame | None = Field(default=None, description="Frames, from black and silence")
     fade_out: Frame | None = None
+    sound_fade_in: Frame | None = Field(default=None, description="If the sound should differ")
+    sound_fade_out: Frame | None = None
     dissolve: Frame | None = Field(default=None, description="Frames, from the clip before")
 
 
@@ -226,9 +228,11 @@ def _apply(timeline: Timeline, edit: Edit) -> None:
                     f"It has {clip.frames} frames, so use 1 to {clip.frames - 1}.",
                 )
             middle = clip.start_in + int(edit.offset * clip.rate)
-            new = {"id": _new_id(timeline, "c"), "start_in": middle, "fade_in": 0, "dissolve": 0}
+            new = {"id": _new_id(timeline, "c"), "start_in": middle, "fade_in": 0, "dissolve": 0,
+                   "sound_fade_in": None}  # fmt: skip
             tail = clip.model_copy(update=new)
-            video[i : i + 1] = [clip.model_copy(update={"out": middle, "fade_out": 0}), tail]
+            head = {"out": middle, "fade_out": 0, "sound_fade_out": None}
+            video[i : i + 1] = [clip.model_copy(update=head), tail]
         case MoveClip():
             clip = video.pop(_clip_index(timeline, edit.id))
             if edit.index > len(video):

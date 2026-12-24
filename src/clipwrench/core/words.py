@@ -23,6 +23,7 @@ TOOL_WORDS = {
     "project_export": "exported the project",
     "project_list": "listed the projects",
     "project_open": "opened the project",
+    "publish_kit": "put together what goes with the video",
     "render_start": "started the final render",
     "review": "started checking the result",
     "thumbnail_create": "made a thumbnail",

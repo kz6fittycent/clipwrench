@@ -307,11 +307,13 @@ def video_piece(
 def _audio_piece(
     timeline: Timeline, span: Span, start: int, source: Path, where: str,
     fades: tuple[int, int], begin: Fraction, speed: Fraction = Fraction(1), gain_db: float = 0.0,
+    longer: int = 0, curves: tuple[str, str] = ("tri", "tri"),
 ) -> Piece:  # fmt: skip
     fmt, media = timeline.format, timeline.media[span.media]
-    samples = fmt.sample_at(start + span.frames) - fmt.sample_at(start)
+    samples = fmt.sample_at(start + span.frames + longer) - fmt.sample_at(start)
     seek = ("-ss", _seconds(begin / fmt.rate)) if begin else ()
-    fade_in, fade_out = (min(fade, samples // 2) for fade in fades)
+    fade_out = min(fades[1], samples)
+    fade_in = min(fades[0], samples - fade_out)
     tempo, left = [], float(speed)
     while left != 1:  # each step stays in the range that sounds best
         step = min(max(left, 0.5), 2.0)
@@ -324,8 +326,10 @@ def _audio_piece(
         f"apad=whole_len={samples}",
         f"atrim=end_sample={samples}",
         f"volume={gain_db}dB",
-        f"afade=t=in:ss=0:ns={fade_in}",
-        f"afade=t=out:ss={samples - fade_out}:ns={fade_out}",
+        # ffmpeg refuses a fade of no length
+        *([f"afade=t=in:ss=0:ns={fade_in}:curve={curves[0]}"] if fade_in else []),
+        *([f"afade=t=out:ss={samples - fade_out}:ns={fade_out}:curve={curves[1]}"]
+          if fade_out else []),
     ])  # fmt: skip
     key = _key(kind="audio", source=media.fingerprint, seek=seek, filters=chain)
     args = (*BASE, *seek, "-i", str(source), "-map", "0:a:0", "-vn", "-sn", "-dn",
@@ -334,13 +338,31 @@ def _audio_piece(
     return Piece(f"{key}.f32", where, args if media.has_audio else (), samples=samples)
 
 
-def clip_audio(timeline: Timeline, index: int, source: Path) -> Piece:
+def clip_audio(
+    timeline: Timeline, index: int, source: Path, rise: int = 0, longer: int = 0
+) -> Piece:
+    """The sound of a clip. In a dissolve it fades in over `rise` frames; when the next clip
+    dissolves in, it goes on for `longer` frames after its end, fading out."""
     clip, fmt = timeline.video[index], timeline.format
-    fades = (max(fmt.sample_at(max(clip.fade_in - clip.lead, 0)), EDGE_SAMPLES),
-             max(fmt.sample_at(max(clip.fade_out - clip.tail, 0)), EDGE_SAMPLES))  # fmt: skip
+    longer = 0 if clip.tail else longer
+    fades = (max(fmt.sample_at(max(clip.sound_in - clip.lead, rise - clip.lead, 0)), EDGE_SAMPLES),
+             max(fmt.sample_at(longer or max(clip.sound_out - clip.tail, 0)),
+                 EDGE_SAMPLES))  # fmt: skip
+    curves = ("qsin" if rise > clip.sound_in else "tri", "qsin" if longer else "tri")
     return _audio_piece(timeline, clip, timeline.starts()[index], source, timeline.describe(index),
                         fades, clip.start_in + clip.lead * clip.rate, clip.rate,
-                        clip.gain_db)  # fmt: skip
+                        clip.gain_db, longer, curves)  # fmt: skip
+
+
+def earlier_audio(timeline: Timeline, source: Path, after: int) -> Piece:
+    """For a part that begins inside a dissolve: what is still heard of the clip before it."""
+    clip, fmt = timeline.before, timeline.format
+    assert clip is not None  # noqa: S101
+    ended = clip.model_copy(update={"lead": clip.whole, "tail": 0})
+    fade = max(fmt.sample_at(after), EDGE_SAMPLES)
+    return _audio_piece(timeline, ended, 0, source, "The clip before", (0, fade),
+                        clip.start_in + clip.whole * clip.rate, clip.rate, clip.gain_db,
+                        after, ("tri", "qsin"))  # fmt: skip
 
 
 def music_audio(timeline: Timeline, music: Music, source: Path) -> Piece:

@@ -4,7 +4,7 @@ from typing import Annotated, Any, Literal
 
 from pydantic import Field
 
-from clipwrench.core import captions
+from clipwrench.core import captions, crossfade
 from clipwrench.core.edits import Edit
 from clipwrench.core.errors import UserError
 from clipwrench.core.project import Project
@@ -40,7 +40,8 @@ def timeline_get(
         }  # fmt: skip
         if clip.gain_db:
             entry["gain_db"] = clip.gain_db
-        look = {"zoom", "color", "stabilize", "blur", "fade_in", "fade_out", "dissolve"}
+        look = {"zoom", "color", "stabilize", "blur", "fade_in", "fade_out", "dissolve",
+                "sound_fade_in", "sound_fade_out"}  # fmt: skip
         entry.update(clip.model_dump(include=look, exclude_defaults=True))
         if clip.rate != 1:
             entry["speed"] = round(float(clip.rate), 3)
@@ -92,6 +93,10 @@ def timeline_edit(
     if warnings:
         result["warnings"] = warnings[:30]
         result["fix"] = "Use whole phrases from transcript_read, unless the user wants this."
+    if cuts := crossfade.blends(p, after)[1]:
+        result["sound_cuts_over_at"] = [after.video[i].id for i in cuts][:30]
+        result["to_blend_it"] = ("Call transcribe for both clips of these dissolves. Without it, "
+                                 "nobody can tell if a word would slip in.")  # fmt: skip
     if after.captions and (missing := captions.unheard(p, after)):
         result["no_captions_for"] = missing
         result["to_caption_them"] = "Call transcribe for the ones with speech."

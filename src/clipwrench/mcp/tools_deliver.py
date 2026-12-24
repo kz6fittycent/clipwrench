@@ -12,6 +12,7 @@ from clipwrench.core.project import Project
 from clipwrench.core.renders import (
     Preset,
     made_file,
+    newest_file,
     rendered_timeline,
     start_render,
     start_review,
@@ -75,12 +76,7 @@ def review(
     frozen picture, loudness, peaks, music balance and sync. Also shows both sides of every cut
     and every title. Fix each problem, look at each thing to check, then render and review again."""
     p = Project.open(project)
-    name = file.removeprefix("output/")
-    if not name:
-        finished = [f for f in p.output.glob("*.mp4") if not f.name.startswith(".")]
-        if not finished:
-            raise UserError("There is no finished file.", "Call render_start first.")
-        name = max(finished, key=lambda f: f.stat().st_mtime).name
+    name = file.removeprefix("output/") or newest_file(p)
     made = made_file(p, name)
     job = _report(wait_for(start_review(p, name), wait))
     if job["status"] != "done":

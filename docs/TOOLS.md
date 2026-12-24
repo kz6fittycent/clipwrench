@@ -146,6 +146,20 @@ Pick up a project: its format, length, media, finished files and recent jobs.
 
 - `project`: string, required. Project ID, from project_list
 
+## publish_kit
+
+Put all that goes with a finished video in one folder: title, description, chapters, tags, captions and thumbnail, ready for the user to upload by hand. Nothing is sent anywhere. The captions and chapters are those of that file. Calling it again replaces the kit.
+
+*Makes changes.*
+
+- `project`: string, required. Project ID, from project_list
+- `title`: string, required. Up to 100 characters
+- `description`: string, required. Chapters are added at its end
+- `tags`: list of string, default `[]`.
+- `short_caption`: string, default `''`. A line or two with hashtags, for TikTok and the like
+- `thumbnail`: string, default `''`. Made by thumbnail_create; finds it if empty
+- `file`: string, default `''`. The finished video; the newest if empty
+
 ## render_start
 
 Render the finished video at full quality. Returns a job ID at once. The render keeps going even if this conversation ends. Follow it with job_status, then call review. The frame rate is always the project's.
@@ -302,6 +316,8 @@ See exact frames, large. To see motion, ask for several frames close together.
 - `stabilize`: boolean, default `None`.
 - `fade_in`: integer, default `None`. Frames, from black and silence
 - `fade_out`: integer, default `None`.
+- `sound_fade_in`: integer, default `None`. If the sound should differ
+- `sound_fade_out`: integer, default `None`.
 - `dissolve`: integer, default `None`. Frames, from the clip before
 
 ## blur_region

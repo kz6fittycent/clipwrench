@@ -37,16 +37,17 @@ def test_every_tool_is_described_and_annotated() -> None:
 
 def test_descriptions_stay_small() -> None:
     """All of this sits in the model's context for the whole session."""
-    assert sum(len(t.model_dump_json(exclude_none=True)) for t in TOOLS) < 28_500
+    assert sum(len(t.model_dump_json(exclude_none=True)) for t in TOOLS) < 30_000
 
 
 def test_no_tool_takes_commands_or_filters() -> None:
     names = {p for t in TOOLS for p in t.input_schema["properties"]}
-    assert not {n for n in names if re.search(r"command|shell|args|filter|exec|script", n)}
+    assert not {n for n in names if re.search(r"command|shell|args|filter|exec|(^|_)script", n)}
 
 
 # Edits and fields that the guide mentions.
 NOT_TOOLS = set("gain_db duck_db set_pacing set_gain mid_sentence lower_third blur_region "
+                "fade_in fade_out sound_fade_in sound_fade_out "
                 "set_dynamic_range show_captions adjust_clip split_clip".split())  # fmt: skip
 
 

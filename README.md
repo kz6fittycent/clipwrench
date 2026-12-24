@@ -20,8 +20,10 @@ whole time.
   black frames and music balance.
 - **Shorts too.** *"Make three Shorts from my gas tank video."* Each is its own vertical edit of the same footage, with
   captions in the picture that light up word by word.
-- **The whole job.** Titles, dissolves, zoom, color, stabilizing, blurs that follow a license plate, captions, chapters,
+- **The whole job.** Titles, dissolves, fades, zoom, color, stabilizing, blurs that follow a license plate, captions, chapters,
   thumbnails, vertical video, HDR, and export to Shotcut, Kdenlive or OpenTimelineIO.
+- **Ready to publish.** Ask for a publish kit: title, description with chapters, tags, captions and thumbnail in one
+  folder. You upload it yourself; ClipWrench sends nothing.
 - **Originals are never touched.** Results go in the project's `output` folder.
 - **Private.** Speech recognition runs on your computer. No telemetry. Your AI service does see the stills and
   transcripts it asks for.

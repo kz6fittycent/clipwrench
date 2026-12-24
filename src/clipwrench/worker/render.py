@@ -9,7 +9,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from clipwrench.core import captions, encoders, render_plan, strips, titles
+from clipwrench.core import captions, crossfade, encoders, render_plan, strips, titles
+from clipwrench.core.crossfade import Blend
 from clipwrench.core.encoders import Encoder
 from clipwrench.core.errors import UserError
 from clipwrench.core.probe import fingerprint
@@ -201,22 +202,46 @@ def _render_with(encoder: Encoder, timeline: Timeline, sources: dict[str, Path],
     return pieces
 
 
-def _make_mix(timeline: Timeline, sources: dict[str, Path], ctx: _Context
-              ) -> dict[str, Any]:  # fmt: skip
+def _join_sound(path: Path, total: int, placed: list[tuple[Path, int]]) -> None:
+    """Lay the clips' sound in a row. Where one goes on under the next, the two add up."""
+    import numpy as np
+
+    with path.open("wb") as file:
+        file.truncate(total * SAMPLE_BYTES)
+    if not total:
+        return
+    row = np.memmap(path, np.float32, "r+", shape=(total, 2))
+    for piece, at in placed:
+        if not piece.stat().st_size:
+            continue
+        sound = np.memmap(piece, np.float32, "r").reshape(-1, 2)
+        first, last = max(-at, 0), min(len(sound), total - at)
+        for a in range(first, last, 1 << 20):
+            b = min(a + (1 << 20), last)
+            row[at + a : at + b] += sound[a:b]
+    row.flush()
+
+
+def _make_mix(timeline: Timeline, sources: dict[str, Path], blends: dict[int, Blend],
+              ctx: _Context) -> dict[str, Any]:  # fmt: skip
     """All sound of the timeline, at its final levels, in part-mix.f32."""
     from clipwrench.worker import mix
 
-    cache, rate = ctx.cache, timeline.format.audio_rate
-    speech = [render_plan.clip_audio(timeline, i, sources[c.media])
+    cache, rate, fmt = ctx.cache, timeline.format.audio_rate, timeline.format
+    none = Blend()
+    speech = [render_plan.clip_audio(timeline, i, sources[c.media], blends.get(i, none).rise,
+                                     blends.get(i + 1, none).after)
               for i, c in enumerate(timeline.video)]  # fmt: skip
+    places = [fmt.sample_at(start) for start in timeline.starts()]
+    if timeline.before and (after := blends.get(0, none).after) > timeline.video[0].lead:
+        speech.append(render_plan.earlier_audio(timeline, sources[timeline.before.media], after))
+        places.append(-fmt.sample_at(timeline.video[0].lead))
     music = [render_plan.music_audio(timeline, m, sources[m.media]) for m in timeline.music]
     for piece in (*speech, *music):
         _make_audio(piece, ctx)
     joined = cache / "part-speech.f32"
-    with joined.open("wb") as out:
-        for piece in speech:
-            with (cache / piece.file).open("rb") as file:
-                shutil.copyfileobj(file, out, 1 << 20)
+    _join_sound(joined, fmt.sample_at(timeline.frames),
+                [(cache / p.file, at) for p, at in zip(speech, places, strict=True)])  # fmt: skip
 
     def loudness(path: Path) -> float | None:
         if timeline.loudness is None or path.stat().st_size < rate * SAMPLE_BYTES // 2:
@@ -304,6 +329,10 @@ def render(project: Project, revision: int, output_name: str, log: Path,
     ]
     if unheard:
         ctx.warnings.append(f"No captions for {', '.join(unheard[:5])}: not transcribed.")
+    blends, unknown = crossfade.blends(project, timeline)
+    for index in unknown:
+        ctx.warnings.append(f"{timeline.describe(index)}: the sound cuts over at once in this "
+                            "dissolve, because a clip was not transcribed.")  # fmt: skip
     doubts = list(ctx.warnings)
 
     failed: dict[str, str] = {}
@@ -323,7 +352,7 @@ def render(project: Project, revision: int, output_name: str, log: Path,
             ctx.made = ctx.reused = 0
             ctx.warnings[:] = doubts
 
-    balance = _make_mix(timeline, sources, ctx)
+    balance = _make_mix(timeline, sources, blends, ctx)
     list_file, mixed = cache / "part-join.txt", cache / "part-mix.f32"
     list_file.write_text(render_plan.concat_list(pieces, timeline.format))
     final = project.output / output_name

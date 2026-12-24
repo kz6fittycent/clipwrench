@@ -1,16 +1,18 @@
-"""What goes with the video: thumbnail, captions, chapters, and a project for manual editors."""
+"""What goes with the video: thumbnail, captions, chapters, texts, and a project for editors."""
 
 import json
 import re
+import shutil
 from typing import Annotated, Any, Literal
 
 from pydantic import Field
 
-from clipwrench.core import captions, exports
+from clipwrench.core import captions, exports, publish
 from clipwrench.core.analysis import Word
 from clipwrench.core.errors import UserError
 from clipwrench.core.pictures import composed, frames
 from clipwrench.core.project import Project, write_atomic
+from clipwrench.core.renders import made_file, newest_file, rendered_timeline
 from clipwrench.core.timeline import Clip, Line, Timeline, Title
 from clipwrench.mcp.app import ADDS, UNTRUSTED, ProjectId, tool
 from clipwrench.mcp.sdk import Image
@@ -124,6 +126,76 @@ def captions_export(project: ProjectId, file_name: str = "") -> dict[str, Any]:
         raise UserError("There is nothing to write.",
                         "Call transcribe on the clips, or add markers for chapters.")  # fmt: skip
     return {**result, "note": UNTRUSTED}
+
+
+@tool(ADDS)
+def publish_kit(
+    project: ProjectId,
+    title: Annotated[str, Field(description="Up to 100 characters")],
+    description: Annotated[str, Field(description="Chapters are added at its end")],
+    tags: Annotated[list[str], Field(max_length=60)] = [],  # noqa: B006
+    short_caption: Annotated[
+        str, Field(description="A line or two with hashtags, for TikTok and the like")
+    ] = "",
+    thumbnail: Annotated[
+        str, Field(description="Made by thumbnail_create; finds it if empty")
+    ] = "",
+    file: Annotated[str, Field(description="The finished video; the newest if empty")] = "",
+) -> dict[str, Any]:
+    """Put all that goes with a finished video in one folder: title, description, chapters, tags,
+    captions and thumbnail, ready for the user to upload by hand. Nothing is sent anywhere. The
+    captions and chapters are those of that file. Calling it again replaces the kit."""
+    p = Project.open(project)
+    name = file.removeprefix("output/") or newest_file(p)
+    made = made_file(p, name)
+    if made["preview"]:
+        raise UserError(f"output/{name} is a preview.", "Use render_start for the finished video.")
+    t = rendered_timeline(p, made)
+    chapters, problems = captions.chapters(t) if t.markers else ("", [])
+    title, tags = publish.tidy(title), publish.clean_tags(tags)
+    text = publish.with_chapters(publish.tidy(description), "" if problems else chapters)
+    short = publish.tidy(short_caption)
+    publish.check(title, text, tags, short)
+
+    picture = thumbnail.removeprefix("output/") or f"{p.plain_name}-thumbnail.jpg"
+    if "/" in picture or not picture.endswith(".jpg") or picture.startswith("."):
+        raise UserError(f"'{thumbnail}' is not a thumbnail.", "Use a file from thumbnail_create.")
+    if thumbnail and not (p.output / picture).is_file():
+        raise UserError(f"There is no output/{picture}.", "Call thumbnail_create first.")
+
+    words = _words(p, t)
+    cues = captions.cues(captions.spoken(t, words))
+    files = {"title.txt": title, "description.txt": text, "tags.txt": ", ".join(tags),
+             "short caption.txt": short,
+             "captions.srt": captions.srt(cues) if cues else ""}  # fmt: skip
+    folder = p.output / f"{name.removesuffix('.mp4')} - publish"
+    folder.mkdir(exist_ok=True)
+    missing = []
+    for each, content in files.items():
+        if content:
+            write_atomic(folder / each, content.rstrip("\n") + "\n")
+        else:
+            (folder / each).unlink(missing_ok=True)  # from an earlier kit
+            missing.append(each)
+    if (p.output / picture).is_file():
+        shutil.copyfile(p.output / picture, folder / "thumbnail.jpg")
+    else:
+        (folder / "thumbnail.jpg").unlink(missing_ok=True)
+        missing.append("thumbnail.jpg")
+    result: dict[str, Any] = {
+        "video": f"output/{name}", "folder": f"output/{folder.name}",
+        "files": sorted(f.name for f in folder.iterdir()), "left_out": missing,
+        "chapters_added": bool(chapters) and not problems,
+    }  # fmt: skip
+    if problems:
+        result["chapter_problems"] = problems
+    silent = {t.media[c.media].path for c in t.video
+              if t.media[c.media].has_audio and c.media not in words}  # fmt: skip
+    if silent:
+        result["without_transcript"] = sorted(silent)
+    if made["revision"] != p.timeline().revision:
+        result["warning"] = "The timeline has changed since this video was rendered."
+    return result
 
 
 @tool(ADDS)

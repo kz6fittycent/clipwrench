@@ -117,6 +117,9 @@ class Clip(Span):
     blur: list[Blur] = []
     fade_in: Frame = 0
     fade_out: Frame = 0
+    # The sound fades with the picture unless it has its own length here.
+    sound_fade_in: Frame | None = None
+    sound_fade_out: Frame | None = None
     dissolve: Frame = Field(default=0, description="Frames of blending from the clip before")
     # Only used by slice(): how much of the clip is outside the part being looked at.
     lead: Frame = 0
@@ -125,6 +128,14 @@ class Clip(Span):
     @property
     def rate(self) -> Fraction:
         return Fraction(*self.speed)
+
+    @property
+    def sound_in(self) -> int:
+        return self.fade_in if self.sound_fade_in is None else self.sound_fade_in
+
+    @property
+    def sound_out(self) -> int:
+        return self.fade_out if self.sound_fade_out is None else self.sound_fade_out
 
     @property
     def whole(self) -> int:
@@ -306,7 +317,9 @@ class Timeline(Model):
                 found.append(f"Music {item.id}: its fades are longer than the music. Shorten them.")
         for index, clip in enumerate(self.video):
             where = self.describe(index)
-            if clip.fade_in + clip.fade_out > clip.whole or clip.dissolve > clip.whole:
+            longest = max(clip.fade_in + clip.fade_out, clip.sound_in + clip.sound_out,
+                          clip.dissolve)  # fmt: skip
+            if longest > clip.whole:
                 found.append(f"{where}: its fades are longer than the clip. Shorten them.")
             if clip.dissolve and self.previous(index) is None:
                 found.append(f"{where}: the first clip has nothing to dissolve from. Use fade_in.")

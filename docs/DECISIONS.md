@@ -87,3 +87,10 @@
   They are worked out for the whole timeline before slicing, so previews and stills group words as the final file does.
 - **2026-12-23, tall videos keep text in the safe area.** Google's overlay for Shorts leaves about 840 by 960 pixels free,
   from 15 to 65 percent of the height. Captions end at 65 percent, and names go to the top.
+- **2026-12-24, the sound blends in a dissolve, but never brings back a cut word.** The clip before is heard past its end
+  only as far as the transcript, and any sound close to speech, leave room. The next clip's first word is at full level. If
+  either clip has no transcript, the sound cuts over and a warning says so: a hard cut is safer than half a word.
+- **2026-12-24, picture and sound can fade apart.** The sound follows the picture's fade unless `sound_fade_in` or
+  `sound_fade_out` says otherwise, so a voice can finish while the picture goes dark.
+- **2026-12-24, `publish_kit` makes a folder and uploads nothing.** It holds title, description, chapters, tags, captions
+  and thumbnail, for the user to upload by hand. The platforms' limits are checked first, so nothing is cut off silently.
