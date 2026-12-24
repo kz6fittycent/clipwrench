@@ -157,9 +157,10 @@ def _prepare(timeline: Timeline, index: int, source: Path, ctx: _Context) -> Pre
             at = timeline.starts()[index]
             if first - clip.lead < clip.frames and last > clip.lead:
                 ctx.warnings.append(
-                    f"{timeline.describe(index)}: the blur may have lost what it follows between "
-                    f"timeline frames {at + a} and {at + min(b, clip.frames)}. Look at them with "
-                    "view_frames, and add another blur_region there if needed."
+                    f"{timeline.describe(index)}: the blur could not see what it follows in "
+                    f"timeline frames {at + a} to {at + min(b, clip.frames)}. It is out of the "
+                    "picture, or uncovered. Look with view_frames, and add a blur_region with "
+                    "follow off, or another box, where it shows."
                 )
     return Prepared(shake, tuple(render_plan.known_tracks(timeline, index, ctx.cache)))
 

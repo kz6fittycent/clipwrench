@@ -49,10 +49,13 @@ async def go() -> None:
                 assert report["status"] in ("queued", "running"), report
 
         scan = await call(c, "media_scan", project=NAME)
-        song = next(f for f in scan["files"] if f["file"] == "song.wav")
+        song = next(f for f in scan["files"] if f["file"].startswith("song."))
         got = await call(c, "timeline_get", project=NAME)
         for clip in got["video"][3:]:
             await edit({"op": "remove", "id": clip["id"]})
+        old = [t["id"] for t in [*got["titles"], *got["music"]]]
+        for item in old:  # so that this can run twice
+            await edit({"op": "remove", "id": item})
         a, b, d = (v["id"] for v in got["video"][:3])
         length = (await call(c, "timeline_get", project=NAME))["length_frames"]
         second = got["video"][1]["at"]
@@ -64,8 +67,9 @@ async def go() -> None:
             {"op": "adjust_clip", "id": a, "stabilize": True, "fade_in": 30},
             {"op": "adjust_clip", "id": b, "dissolve": 20, "color": {"saturation": 1.2}},
             {"op": "adjust_clip", "id": d, "zoom": {"scale": 1.3}, "fade_out": 30},
-            {"op": "blur_region", "id": d, "at": got["video"][2]["in"] + 60, "x": 0.4, "y": 0.4,
-             "w": 0.12, "h": 0.12},
+            {"op": "clear_blur", "id": d},
+            {"op": "blur_region", "id": d, "at": got["video"][2]["in"] + 60, "x": 0.38, "y": 0.25,
+             "w": 0.2, "h": 0.36},
             {"op": "add_music", "media": song["media"], "out": min(song["frames"], length),
              "gain_db": -14, "duck_db": 8, "fade_out": 60},
             {"op": "add_marker", "frame": 0, "label": "Start"},

@@ -49,8 +49,11 @@
 - **2026-12-23, HDR both ways.** SDR is the default even for HDR footage, because it looks right everywhere. HDR output is
   10-bit HEVC in HLG or PQ. SDR white sits at 203 nits (ITU-R BT.2408), titles too. Dolby Vision metadata is dropped.
 - **2026-12-23, blur tracking is template matching in numpy**, not OpenCV. Building OpenCV without FFmpeg would add a long
-  build and about 60 MB for one function. It handles camera motion and slow size changes. When it loses the thing it says
-  so, and the user can add another box. Look at OpenCV again if real footage defeats it.
+  build and about 60 MB for one function. The first version drifted onto something else after a fast pan and
+  didn't notice, which is dangerous for a tool that hides license plates. Now each match must resemble confirmed pictures
+  of the thing in shape, brightness and contrast. When it is gone, the whole picture is searched until it returns, and
+  every unsure stretch is reported. Tested on a generated pan and one real hand-held clip. Things that turn or deform a
+  lot will be reported as lost. Look at OpenCV again if that happens often.
 - **2026-12-23, `review` judges the finished file, not the plan.** It redraws each title and compares pixels, measures the
   sound, and listens at the cuts with Whisper and wav2vec2. Whisper alone only gives a "check", never a "problem".
 - **2026-12-23, the tool list may use 26,500 characters** (about 6,500 tokens). `timeline_edit` is a third of that.

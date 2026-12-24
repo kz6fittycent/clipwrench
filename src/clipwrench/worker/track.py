@@ -1,12 +1,15 @@
 """Follows something through a clip so that it can stay hidden.
 
-Plain template matching on a small gray copy of the video. It copes with a hand-held camera and slow
-changes of size, and it says so when it is no longer sure.
+Template matching on a small gray copy of the video. Every position is judged against confirmed
+pictures of the thing itself, never only against the frame before, so it can't slide onto something
+else unnoticed. When the thing is gone it looks for it in the whole picture, and it reports every
+frame in which it was not sure.
 """
 
 import subprocess
 from dataclasses import dataclass
 from fractions import Fraction
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -16,7 +19,9 @@ from clipwrench.core.render_plan import seek_and_rate
 from clipwrench.core.timeline import Blur, Clip, Format, Media
 
 WIDTH = 480
-SURE, LOST = 0.7, 0.45
+SAME, FOUND_AGAIN, LEARN = 0.6, 0.72, 0.8  # correlation with a confirmed picture
+SMEARED = 0.6  # correlation with the frame before, good enough for a moment of motion blur
+COAST = 15  # frames to carry on in the same direction, for things leaving the picture
 Gray = np.ndarray[Any, np.dtype[np.float32]]
 
 
@@ -28,6 +33,19 @@ class Path2D:
     lost: list[tuple[int, int]]  # frame ranges
 
 
+@lru_cache(maxsize=512)
+def _quick_size(n: int) -> int:
+    """The next length that a Fourier transform handles fast."""
+    while True:
+        rest = n
+        for prime in (2, 3, 5):
+            while rest % prime == 0:
+                rest //= prime
+        if rest == 1:
+            return n
+        n += 1
+
+
 def _match(area: Gray, template: Gray) -> tuple[float, int, int]:
     """Normalized correlation of a template with every place in an area: best score, y, x."""
     h, w = template.shape
@@ -35,7 +53,8 @@ def _match(area: Gray, template: Gray) -> tuple[float, int, int]:
         return -1.0, 0, 0
     t = template - template.mean()
     norm = float(np.sqrt((t**2).sum())) + 1e-6
-    shape = (area.shape[0] + h, area.shape[1] + w)
+    # Wrapping around only spoils places where the template would not fit anyway.
+    shape = (_quick_size(area.shape[0]), _quick_size(area.shape[1]))
     product = np.fft.irfft2(np.fft.rfft2(area, shape) * np.conj(np.fft.rfft2(t, shape)), shape)
     rows, cols = area.shape[0] - h + 1, area.shape[1] - w + 1
     product = product[:rows, :cols]
@@ -57,18 +76,128 @@ def _resized(template: Gray, scale: float) -> Gray:
     return np.asarray(template[rows][:, cols], np.float32)
 
 
-def _decode(source: Path, clip: Clip, media: Media, fmt: Format) -> np.ndarray[Any, Any]:
+def _decode(source: Path, clip: Clip, media: Media, fmt: Format, raw: Path) -> np.ndarray[Any, Any]:
     wide, tall = media.size
     height = max(round(WIDTH * tall / wide / 2) * 2, 2)
     full = clip.model_copy(update={"lead": 0, "tail": 0})
     seek, filters = seek_and_rate(full, fmt, 0)
     chain = ",".join([*filters, f"scale={WIDTH}:{height}:flags=area", "format=gray"])
-    done = subprocess.run(  # noqa: S603
-        ["ffmpeg", "-nostdin", "-v", "error", *seek, "-i", str(source), "-map", "0:v:0",  # noqa: S607
-         "-frames:v", str(full.frames), "-vf", chain, "-f", "rawvideo", "-"],
+    subprocess.run(  # noqa: S603
+        ["ffmpeg", "-nostdin", "-y", "-v", "error", *seek, "-i", str(source), "-map", "0:v:0",  # noqa: S607
+         "-frames:v", str(full.frames), "-vf", chain, "-f", "rawvideo", str(raw)],
         stdin=subprocess.DEVNULL, capture_output=True, check=True,
     )  # fmt: skip
-    return np.frombuffer(done.stdout, np.uint8).reshape(-1, height, WIDTH)
+    return np.memmap(raw, np.uint8, "r").reshape(-1, height, WIDTH)
+
+
+class _Follower:
+    """Knows what the thing looks like and where it was last seen."""
+
+    def __init__(self, video: np.ndarray[Any, Any], first: Gray, reach: int) -> None:
+        self.video, self.reach = video, reach
+        self.known: list[tuple[Gray, float]] = [(first, 1.0)]  # pictures and their scale
+
+    def frame(self, number: int) -> Gray:
+        return np.asarray(self.video[number], np.float32)
+
+    def search(self, now: Gray, center: tuple[float, float] | None, scale: float
+               ) -> tuple[float, float, float, float]:  # fmt: skip
+        """Best score, x, y and scale, near a place or anywhere."""
+        best = (-1.0, 0.0, 0.0, scale)
+        near = center is not None
+        changes = (1.0, 0.97, 1.03) if near else (1.0, 0.8, 1.25)
+        pictures = [self.known[0], *self.known[-2:]] if len(self.known) > 1 else self.known
+        for change in changes:
+            for picture, at_scale in pictures:
+                template = _resized(picture, scale * change / at_scale)
+                th, tw = template.shape
+                left = top = 0
+                area = now
+                if center is not None:
+                    left = max(round(center[0] - tw / 2) - self.reach, 0)
+                    top = max(round(center[1] - th / 2) - self.reach, 0)
+                    area = now[top : top + th + 2 * self.reach, left : left + tw + 2 * self.reach]
+                score, y, x = _match(area, template)
+                if score > best[0]:
+                    best = (score, left + x + tw / 2, top + y + th / 2, scale * change)
+        return best
+
+    def cut(self, now: Gray, x: float, y: float, scale: float) -> Gray | None:
+        h, w = (round(n * scale) for n in self.known[0][0].shape)
+        left, top = round(x - w / 2), round(y - h / 2)
+        if left < 0 or top < 0 or left + w > now.shape[1] or top + h > now.shape[0]:
+            return None
+        return np.array(now[top : top + h, left : left + w])
+
+    def alike(self, now: Gray, x: float, y: float, scale: float) -> bool:
+        """Correlation ignores brightness and contrast, so any light-dark edge looks like any
+        other. A real match also resembles the very first picture in those."""
+        patch, first = self.cut(now, x, y, scale), self.known[0][0]
+        if patch is None:
+            return False
+        original = _resized(first, scale)
+        h, w = (min(a, b) for a, b in zip(patch.shape, original.shape, strict=True))
+        patch, original = patch[:h, :w], original[:h, :w]
+        contrast = (float(patch.std()) + 2) / (float(original.std()) + 2)
+        same = float(np.corrcoef(patch.ravel(), original.ravel())[0, 1])
+        return (abs(float(patch.mean() - original.mean())) < 40 and 0.55 < contrast < 1.8
+                and same > 0.45)  # fmt: skip
+
+    def walk(self, frames: range, place: tuple[float, float, float], look_everywhere: bool
+             ) -> dict[int, tuple[float, float, float, bool]]:  # fmt: skip
+        """Place and certainty for each frame, from a frame where it is known to be."""
+        x, y, scale = place
+        vx = vy = 0.0
+        before = self.cut(self.frame(frames.start - frames.step), x, y, scale)
+        smeared = missing = 0
+        found = {}
+        for number in frames:
+            now = self.frame(number)
+            if not missing:
+                score, nx, ny, ns = self.search(now, (x + vx, y + vy), scale)
+                sure = score >= SAME and self.alike(now, nx, ny, ns)
+                if not sure and before is not None and smeared < 10:
+                    # Motion blur: follow the frame before for a moment, but don't call it sure.
+                    area_x = max(round(x + vx - before.shape[1] / 2) - self.reach, 0)
+                    area_y = max(round(y + vy - before.shape[0] / 2) - self.reach, 0)
+                    area = now[area_y : area_y + before.shape[0] + 2 * self.reach,
+                               area_x : area_x + before.shape[1] + 2 * self.reach]  # fmt: skip
+                    score, my, mx = _match(area, before)
+                    if score >= SMEARED:
+                        smeared += 1
+                        nx, ny = (
+                            area_x + mx + before.shape[1] / 2,
+                            area_y + my + before.shape[0] / 2,
+                        )
+                        ns, sure = scale, False
+                    else:
+                        missing = 1
+                elif not sure:
+                    missing = 1
+            if missing:
+                sure = False
+                if look_everywhere:
+                    score, nx, ny, ns = self.search(now, None, scale)
+                    sure = score >= FOUND_AGAIN and self.alike(now, nx, ny, ns)
+                if sure:
+                    missing, vx, vy = 0, 0.0, 0.0
+                    x, y = nx, ny
+                else:
+                    missing += 1
+                    if missing <= COAST:
+                        x, y = x + vx, y + vy
+                    found[number] = (x, y, scale, False)
+                    before = None
+                    continue
+            vx, vy = 0.5 * vx + 0.5 * (nx - x), 0.5 * vy + 0.5 * (ny - y)
+            x, y, scale = nx, ny, min(max(ns, 0.3), 4.0)
+            before = self.cut(now, x, y, scale)
+            if sure:
+                smeared = 0
+                if SAME < score < LEARN + 0.05 and score >= LEARN - 0.1 and before is not None:
+                    self.known = [*self.known[:1], *self.known[1:][-5:], (before, scale)]
+            found[number] = (x, y, scale, sure)
+        return found
 
 
 def follow(video: np.ndarray[Any, Any], start: int, box: tuple[float, float, float, float]
@@ -81,53 +210,44 @@ def follow(video: np.ndarray[Any, Any], start: int, box: tuple[float, float, flo
     pad = max(min(bw, bh) // 3, 3)
     px, py = max(bx - pad, 0), max(by - pad, 0)
     qx, qy = min(bx + bw + pad, width), min(by + bh + pad, height)
-    picture = video.astype(np.float32) if count < 200 else video
-    first = np.asarray(picture[start], np.float32)[py:qy, px:qx]
-    centers = np.zeros((count, 2))
-    scales, scores = np.ones(count), np.ones(count)
-    centers[start] = ((px + qx) / 2, (py + qy) / 2)
-    reach = max(round(width * 0.07), 12)
-    for direction in (1, -1):
-        cx, cy = centers[start]
-        vx = vy = 0.0
-        scale, recent = 1.0, first
-        frame = start + direction
-        while 0 <= frame < count:
-            now = np.asarray(picture[frame], np.float32)
-            best = (-1.0, cx, cy, scale)
-            for change in (1.0, 0.97, 1.03):
-                for template, base in ((recent, 1.0), (first, scale)):
-                    if template is recent and change != 1.0:
-                        continue
-                    t = _resized(template, base * change)
-                    th, tw = t.shape
-                    ax = max(round(cx + vx - tw / 2) - reach, 0)
-                    ay = max(round(cy + vy - th / 2) - reach, 0)
-                    area = now[ay : ay + th + 2 * reach, ax : ax + tw + 2 * reach]
-                    score, my, mx = _match(area, t)
-                    if score > best[0]:
-                        best = (score, ax + mx + tw / 2, ay + my + th / 2, scale * change)
-            scores[frame] = best[0]
-            if best[0] >= LOST:
-                vx, vy = 0.5 * vx + 0.5 * (best[1] - cx), 0.5 * vy + 0.5 * (best[2] - cy)
-                _, cx, cy, scale = best
-                scale = min(max(scale, 0.3), 4.0)
-                if best[0] > SURE:
-                    th, tw = recent.shape
-                    ax, ay = round(cx - tw / 2), round(cy - th / 2)
-                    if ax >= 0 and ay >= 0 and ax + tw <= width and ay + th <= height:
-                        recent = now[ay : ay + th, ax : ax + tw]
-            else:
-                vx = vy = 0.0
-            centers[frame], scales[frame] = (cx, cy), scale
-            frame += direction
+    first = np.asarray(video[start], np.float32)[py:qy, px:qx]
+    follower = _Follower(video, first, max(round(width * 0.07), 12))
+    origin = ((px + qx) / 2, (py + qy) / 2, 1.0)
+    places = {start: (*origin, True)}
+    places |= follower.walk(range(start + 1, count), origin, True)
+    places |= follower.walk(range(start - 1, -1, -1), origin, True)
+    # Where it came back, go against time to cover the moment it entered the picture.
+    for step in (1, -1):
+        for number in range(count) if step > 0 else range(count - 1, -1, -1):
+            earlier = number - step
+            if not places[number][3] or not 0 <= earlier < count or places[earlier][3]:
+                continue
+            if (number - start) * step <= 0:
+                continue
+            end = max(earlier - 90, -1) if step > 0 else min(earlier + 90, count)
+            back = follower.walk(range(earlier, end, -step), places[number][:3], False)
+            gone = 0
+            for at in range(earlier, end, -step):
+                if places[at][3] or gone > COAST:
+                    break
+                places[at] = back[at]
+                gone = 0 if back[at][3] else gone + 1
+
+    centers = np.array([places[n][:2] for n in range(count)])
+    scales = np.array([places[n][2] for n in range(count)])
+    unsure = np.array([not places[n][3] for n in range(count)])
     off = (bx + bw / 2 - (px + qx) / 2, by + bh / 2 - (py + qy) / 2)
     largest = float(np.percentile(scales, 98))
     size = (min(bw * largest * 1.25 / width, 1.0), min(bh * largest * 1.25 / height, 1.0))
     left = (centers[:, 0] + off[0] * scales) / width - size[0] / 2
     top = (centers[:, 1] + off[1] * scales) / height - size[1] / 2
-    bad = np.flatnonzero(np.diff(np.concatenate([[0], (scores < LOST).astype(np.int8), [0]])))
-    lost = [(int(a), int(b)) for a, b in zip(bad[::2], bad[1::2], strict=True)]
+    edges = np.flatnonzero(np.diff(np.concatenate([[0], unsure.astype(np.int8), [0]])))
+    lost: list[tuple[int, int]] = []
+    for a, b in zip(edges[::2], edges[1::2], strict=True):
+        if lost and a - lost[-1][1] < 10:
+            lost[-1] = (lost[-1][0], int(b))
+        else:
+            lost.append((int(a), int(b)))
     return Path2D(left, top, size, lost)
 
 
@@ -143,7 +263,10 @@ def blur_track(source: Path, clip: Clip, media: Media, fmt: Format, blur: Blur,
         w, h = max(even(blur.w * wide, wide), 8), max(even(blur.h * tall, tall), 8)
         x, y = even(blur.x * wide, wide - w), even(blur.y * tall, tall - h)
         return {"box": [x, y, w, h], "moves": False, "lost": []}
-    video = _decode(source, clip, media, fmt)
+    # On disk, not in memory: five minutes are over 2 GB.
+    raw = commands.with_name(f"part-{commands.stem}.gray")
+    video = _decode(source, clip, media, fmt, raw)
+    raw.unlink()  # the open map keeps it until we are done
     start = min(int((blur.at - clip.start_in) / clip.rate), len(video) - 1)
     found = follow(video, start, (blur.x, blur.y, blur.w, blur.h))
     w, h = max(even(found.size[0] * wide, wide), 8), max(even(found.size[1] * tall, tall), 8)

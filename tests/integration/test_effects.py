@@ -202,6 +202,49 @@ def test_blur_follows_what_it_hides(home: Path) -> None:
     assert np.abs(shown[0][:100] - far).mean() < 6  # the rest is untouched
 
 
+def panned(frames: int = 200) -> tuple[np.ndarray, list[tuple[float, float]]]:
+    """The camera swings away from a plate and back, fast, past things that look a bit alike."""
+    rng = np.random.default_rng(11)
+    wide = rng.integers(50, 200, (40, 200)).astype(np.uint8)
+    world = np.array(Image.fromarray(wide).resize((2000, 400), Image.Resampling.BICUBIC), float)
+    for x in (900, 1300, 1700):
+        world[180:200, x : x + 50] = np.kron(rng.integers(0, 2, (4, 10)) * 200.0 + 20,
+                                             np.ones((5, 5)))  # fmt: skip
+    plate = np.kron(rng.integers(0, 2, (4, 10)) * 220.0 + 20, np.ones((5, 5)))
+    world[150:170, 300:350] = plate
+    video, places = [], []
+    for n in range(frames):
+        swing = np.clip((n - 50) / 30, 0, 1) - np.clip((n - 120) / 30, 0, 1)
+        x, y = round(100 + 1000 * swing), round(40 + 10 * np.sin(n / 9))
+        video.append(
+            np.clip(world[y : y + 270, x : x + 480] + rng.normal(0, 4, (270, 480)), 0, 255)
+        )
+        places.append((300 - x, 150 - y))
+    return np.array(video, np.uint8), places
+
+
+def test_blur_finds_its_target_again_after_a_pan() -> None:
+    """Nothing private may show without a warning, however fast the camera moves."""
+    from clipwrench.worker.track import follow
+
+    video, places = panned()
+    x, y = places[10]
+    path = follow(video, 10, (x / 480, y / 270, 50 / 480, 20 / 270))
+    unsure = {n for a, b in path.lost for n in range(a, b)}
+    gone = {n for n, (x, _) in enumerate(places) if x < -50}
+    assert gone <= unsure  # it says so while the thing is out of view
+    for n, (x, y) in enumerate(places):
+        if x + 50 <= 5:
+            continue
+        a, b = path.left[n] * 480, path.top[n] * 270
+        width, height = path.size[0] * 480, path.size[1] * 270
+        covered = (min(a + width, x + 50) - max(a, x, 0)) * (min(b + height, y + 20) - max(b, y))
+        share = covered / ((x + 50 - max(x, 0)) * 20)
+        assert share > 0.9 or n in unsure, (n, share)
+        if n < 48 or n > 152:
+            assert share > 0.9 and n not in unsure, (n, share)
+
+
 def test_stabilizing_calms_a_shaky_shot(home: Path) -> None:
     shake = "crop=640:360:x='40+14*sin(n*1.7)':y='40+11*cos(n*2.3)'"
     source = f"mandelbrot=s=720x440:r=30:start_scale=2:end_scale=1.99,{shake}"
