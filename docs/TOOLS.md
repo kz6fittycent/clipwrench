@@ -182,7 +182,7 @@ Check a finished file before you hand it over: words clipped at cuts, titles, bl
 
 ## thumbnail_create
 
-Make a thumbnail from one frame, with large text if wanted. It comes back with what is said around that moment: read it, to be sure this shows the real result and not a failed attempt.
+Make a thumbnail from one frame, with large text if wanted, plain or with a striking look. It comes back with what is said around that moment: read it, to be sure this shows the real result and not a failed attempt. Look at the picture too, and change it until it is good.
 
 *Makes changes.*
 
@@ -190,6 +190,7 @@ Make a thumbnail from one frame, with large text if wanted. It comes back with w
 - `frame`: integer, required.
 - `source`: string, default `'timeline'`. 'timeline' or a media ID
 - `lines`: list of string, default `[]`. Large text, up to about 4 words a line
+- `look`: value, default `None`. Fonts, colors and effects; plain if left out
 - `file_name`: string, default `''`.
 
 ## timeline_edit
@@ -281,6 +282,27 @@ See exact frames, large. To see motion, ask for several frames close together.
 - `frames`: list of integer, required. Frame numbers
 - `full_size`: boolean, default `False`. Original resolution, one frame only: for reading small text
 
+# The look of a thumbnail
+
+Colors are #rrggbb. Whatever is left out comes from the style.
+
+- `style`: `bold` or `comic` or `party` or `neon` or `marker` or `clean`, default `'bold'`.
+- `font`: `anton` or `bangers` or `luckiest` or `lilita` or `righteous` or `marker` or `plain`, default `None`. heavy poster, comic, chunky cartoon, round, retro, handwritten, plain
+- `colors`: list of string, default `None`. Of the letters; several blend
+- `each`: `line` or `word` or `letter`, default `None`. line blends colors downward; word and letter take turns
+- `accent`: list of string, default `[]`. Words to show in accent_color
+- `accent_color`: string, default `None`.
+- `outline`: list of string, default `None`. One color; [] for none
+- `shadow`: list of string, default `None`. Hard shadow; [] for none
+- `glow`: list of string, default `None`. [] for none
+- `banner`: list of string, default `None`. Box behind the text; [] for none
+- `border`: list of string, default `None`. Around the picture; several blend
+- `tilt`: number (-15 to 15), default `None`. Degrees; above 0 rises to the right
+- `size`: number (0.4 to 1.6), default `1`.
+- `place`: `center` or `top` or `bottom` or `left` or `right` or `top_left` or `top_right` or `bottom_left`, default `'center'`.
+- `pop`: number (0 to 1), default `None`. Stronger colors in the picture
+- `dim`: number (0 to 1), default `None`. Darker edges, so the text stands out
+
 # Edits for timeline_edit
 
 ## add_marker
@@ -310,7 +332,7 @@ See exact frames, large. To see motion, ask for several frames close together.
 ## adjust_clip
 
 - `id`: string, required.
-- `speed`: number, default `None`.
+- `speed`: number (0.1 to 20), default `None`. 2 is twice as fast
 - `zoom`: value, default `None`. scale 1 undoes it
 - `color`: value, default `None`. {} undoes it
 - `stabilize`: boolean, default `None`.

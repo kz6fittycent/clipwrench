@@ -1,6 +1,6 @@
 name: clipwrench
 base: core26
-version: "0.2.2"
+version: "0.3.0"
 title: ClipWrench
 summary: Video editor for Linux that any AI can drive over MCP
 description: |
@@ -153,7 +153,7 @@ parts:
         "$CRAFT_PART_INSTALL/usr/lib/python3.14"
       install -Dm755 snap/local/launch "$CRAFT_PART_INSTALL/bin/launch"
     build-packages: [python3]
-    # Titles use these fonts and no others. See core/titles.py.
+    # Titles use these fonts, and thumbnails also those in src/clipwrench/fonts. See core/titles.py.
     override-prime: |
       craftctl default
       cd "$CRAFT_PRIME/usr/share/fonts"

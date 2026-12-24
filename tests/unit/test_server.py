@@ -74,3 +74,12 @@ def test_one_version_everywhere() -> None:
     project = re.search(r'^version = "(.+)"', (root / "pyproject.toml").read_text(), re.M)
     snap = re.search(r'^version: "(.+)"', (root / "snap/snapcraft.yaml").read_text(), re.M)
     assert project and snap and project[1] == snap[1] == __version__
+
+
+def test_optional_fields_say_what_they_take_and_required_ones_may_be_null() -> None:
+    edits = next(t for t in TOOLS if t.name == "timeline_edit").input_schema["$defs"]
+    adjust = edits["AdjustClip"]["properties"]
+    assert adjust["speed"]["type"] == "number" and adjust["speed"]["maximum"] == 20
+    assert "null" not in json.dumps(adjust)
+    hdr = edits["SetDynamicRange"]
+    assert "hdr" in hdr["required"] and {"type": "null"} in hdr["properties"]["hdr"]["anyOf"]

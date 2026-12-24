@@ -3,7 +3,8 @@
 from fractions import Fraction
 from typing import Annotated, Any, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, GetJsonSchemaHandler, model_validator
+from pydantic_core import CoreSchema
 
 from clipwrench.core.errors import UserError
 
@@ -16,6 +17,21 @@ Gain = Annotated[float, Field(ge=-60, le=24)]
 
 class Model(BaseModel):
     model_config = ConfigDict(extra="forbid", populate_by_name=True, serialize_by_alias=True)
+
+    @classmethod
+    def __get_pydantic_json_schema__(
+        cls, core: CoreSchema, handler: GetJsonSchemaHandler
+    ) -> dict[str, Any]:
+        """Optional fields without the words for null: an AI reads this all session long, and
+        leaves out what it doesn't need. Null is still accepted."""
+        schema = handler.resolve_ref_schema(handler(core))
+        schema.pop("title", None)
+        for about in schema.get("properties", {}).values():
+            kinds = [k for k in about.get("anyOf", []) if k.get("type") != "null"]
+            if len(kinds) == 1 and about.get("default", 0) is None:
+                del about["anyOf"], about["default"]
+                about.update({**kinds[0], **about})
+        return schema
 
 
 class Format(Model):

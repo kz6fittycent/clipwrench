@@ -7,7 +7,7 @@ from typing import Annotated, Any, Literal
 
 from pydantic import Field
 
-from clipwrench.core import captions, exports, publish
+from clipwrench.core import captions, exports, posters, publish
 from clipwrench.core.analysis import Word
 from clipwrench.core.errors import UserError
 from clipwrench.core.pictures import composed, frames
@@ -44,10 +44,14 @@ def thumbnail_create(
     lines: Annotated[
         list[Line], Field(max_length=2, description="Large text, up to about 4 words a line")
     ] = [],  # noqa: B006
+    look: Annotated[
+        posters.Look | None, Field(description="Fonts, colors and effects; plain if left out")
+    ] = None,
     file_name: str = "",
 ) -> list:  # type: ignore[type-arg]
-    """Make a thumbnail from one frame, with large text if wanted. It comes back with what is said
-    around that moment: read it, to be sure this shows the real result and not a failed attempt."""
+    """Make a thumbnail from one frame, with large text if wanted, plain or with a striking look.
+    It comes back with what is said around that moment: read it, to be sure this shows the real
+    result and not a failed attempt. Look at the picture too, and change it until it is good."""
     p = Project.open(project)
     t = p.timeline()
     if source == "timeline":
@@ -68,9 +72,11 @@ def thumbnail_create(
     scale = min(1280 / max(fmt.width, fmt.height), 1)
     size = {"width": round(fmt.width * scale / 2) * 2, "height": round(fmt.height * scale / 2) * 2}
     base = base.model_copy(update={"format": fmt.model_copy(update={**size, "hdr": None})})
-    if lines:
+    if lines and look is None:
         base.titles = [Title(id="t0", start=frame, frames=1, lines=lines, style="title")]
     picture = frames([composed(p, base, frame)], fmt.rate, full_size=True)[0]
+    if look is not None:
+        picture = posters.poster(picture, lines, look)
     name = _output(p, file_name or f"{p.plain_name}-thumbnail", ".jpg")
     (p.output / name).write_bytes(picture)
 

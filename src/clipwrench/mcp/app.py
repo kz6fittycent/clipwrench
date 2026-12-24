@@ -70,7 +70,8 @@ def tool(annotations: ToolAnnotations) -> Callable[[Callable[P, R]], Callable[P,
             except UserError as exc:
                 raise ToolError(str(exc)) from exc
 
-        server.tool(annotations=annotations)(guarded)
+        about = inspect.cleandoc(function.__doc__ or "")  # without the indentation
+        server.tool(description=about, annotations=annotations)(guarded)
         known[function.__name__] = set(inspect.signature(function).parameters)
         return guarded
 

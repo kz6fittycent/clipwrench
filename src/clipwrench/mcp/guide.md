@@ -50,6 +50,8 @@ People restart sentences. Keep the last complete take and cut the earlier ones. 
 - `stabilize` helps hand-held shots and crops the edges a little. `speed` changes sound too, so keep speech at 1.
 - HDR footage becomes a normal SDR video unless the user wants HDR: then use `set_dynamic_range`. Color changes only work in SDR.
 - For a thumbnail, read what is said around the frame. A shiny part may be the one that was thrown away.
+- Make a thumbnail that people notice, unless the user wants it calm: give `thumbnail_create` a `look`. Styles: `bold` suits most, `comic` and `party` are loud and colorful, `neon` is for night and tech, `marker` is a handwritten note, `clean` is quiet. "Exciting" or "lots of colors" means `comic` or `party`, with your own `colors` and `border` if that fits the picture better. Everything can be changed: "yellow letters with a red outline" is `colors` and `outline`.
+- Two to four strong words beat a sentence, and should not repeat the title. Put them where they don't cover the subject (`place`), and look at the result: is it readable at the size of a stamp? YouTube puts the video's length over the bottom right corner. If the user has not said what they like, make two or three with different file names and let them choose; `publish_kit` takes the chosen one as `thumbnail`.
 
 ## Shorts, and other edits of the same footage
 

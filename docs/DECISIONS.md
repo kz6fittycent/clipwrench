@@ -94,3 +94,9 @@
   `sound_fade_out` says otherwise, so a voice can finish while the picture goes dark.
 - **2026-12-24, `publish_kit` makes a folder and uploads nothing.** It holds title, description, chapters, tags, captions
   and thumbnail, for the user to upload by hand. The platforms' limits are checked first, so nothing is cut off silently.
+- **2026-12-24, thumbnails have looks; titles in the video stay plain.** The AI picks a style and changes any part of it:
+  font, colors, outline, shadow, glow, banner, border, tilt, place. Fixed styles alone could not answer "yellow with a red
+  outline", and loose settings alone gave the AI no good place to start. Without a look, a thumbnail is drawn as before.
+- **2026-12-24, six display fonts are part of our own files** (`src/clipwrench/fonts`, about 0.5 MB, with their licenses):
+  Ubuntu has no packages for most of them, and tests and snap then draw the same. They are under the SIL Open Font License
+  or Apache 2.0. Letters they lack come from the Noto fonts.

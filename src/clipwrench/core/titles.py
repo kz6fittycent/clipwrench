@@ -24,6 +24,7 @@ LOOK = 3  # raise when the drawing changes, so cached pieces are made again
 _ROOTS = (
     Path(os.environ.get("SNAP", "/nonexistent")) / "usr/share/fonts",
     Path("/usr/share/fonts"),
+    Path(__file__).parents[1] / "fonts",  # ours, for thumbnails
 )
 EMOJI = "truetype/noto/NotoColorEmoji.ttf"
 EMOJI_SIZE = 109  # the only size this font has
@@ -98,7 +99,7 @@ def _emoji(cluster: str) -> bool:
     return "\ufe0f" in cluster or (cluster[0] >= "\U0001f000" and _has(EMOJI, cluster[0]))
 
 
-def runs(text: str) -> list[tuple[str, str]]:
+def runs(text: str, fonts: tuple[str, ...] = FONTS) -> list[tuple[str, str]]:
     """Split a line into stretches that one font can draw."""
     result: list[tuple[str, str]] = []
     for cluster in _clusters(text):
@@ -107,8 +108,9 @@ def runs(text: str) -> list[tuple[str, str]]:
         elif unicodedata.category(cluster[0]) == "Zs" and result:
             font = result[-1][0]
         else:
-            likely = [f for f, _ in result[-1:] if f != EMOJI]
-            font = next((f for f in (*likely, *FONTS) if _has(f, cluster[0])), "")
+            # A display font takes back over as soon as it can.
+            likely = [f for f, _ in result[-1:] if f != EMOJI and fonts is FONTS]
+            font = next((f for f in (*likely, *fonts) if _has(f, cluster[0])), "")
             if not font:
                 name = unicodedata.name(cluster[0], hex(ord(cluster[0])))
                 raise UserError(f"No font here can draw '{cluster}' ({name.lower()}).",

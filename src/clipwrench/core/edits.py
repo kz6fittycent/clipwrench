@@ -2,7 +2,7 @@
 
 from collections.abc import Sequence
 from fractions import Fraction
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import Field, ValidationError
 
@@ -161,6 +161,11 @@ class HideCaptions(Model):
     op: Literal["hide_captions"]
 
 
+def _once(schema: dict[str, Any]) -> None:
+    """Each edit already says its `op`; this would only list them all a second time."""
+    schema.pop("discriminator", None)
+
+
 Edit = Annotated[
     InsertClip
     | TrimClip
@@ -179,7 +184,7 @@ Edit = Annotated[
     | SetDynamicRange
     | ShowCaptions
     | HideCaptions,
-    Field(discriminator="op"),
+    Field(discriminator="op", json_schema_extra=_once),
 ]
 
 

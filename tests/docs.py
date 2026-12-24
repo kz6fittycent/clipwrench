@@ -45,6 +45,9 @@ def tools_page() -> str:
         needed = tool.input_schema.get("required", [])
         lines += [_row(n, s, n in needed) for n, s in tool.input_schema["properties"].items()]
         edits.update(tool.input_schema.get("$defs", {}))
+    look = edits["Look"]
+    lines += ["", "# The look of a thumbnail", "", look["description"], ""]
+    lines += [_row(n, s, False) for n, s in look["properties"].items()]
     lines += ["", "# Edits for timeline_edit"]
     for schema in edits.values():
         op = schema["properties"].get("op", {}).get("const")
