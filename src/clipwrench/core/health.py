@@ -1,6 +1,5 @@
 """Is everything in place? Each check says what is wrong and how to fix it."""
 
-import os
 import shutil
 import subprocess
 import uuid
@@ -103,18 +102,6 @@ def _speech() -> Check:
     return Check("ok", "Speech recognition", "ready for English")
 
 
-def _drives() -> Check | None:
-    if not os.environ.get("SNAP"):
-        return None
-    ask = ["snapctl", "is-connected", "removable-media"]
-    done = subprocess.run(ask, capture_output=True, check=False)  # noqa: S603
-    if done.returncode == 0:
-        return Check("ok", "External drives", "allowed")
-    return Check("note", "External drives", "not allowed, which is the default",
-                 "Only if your footage is on one: "
-                 f"sudo snap connect {APP_NAME}:removable-media")  # fmt: skip
-
-
 def _ai() -> Check:
     found = activity.clients()
     if not found:
@@ -126,7 +113,7 @@ def _ai() -> Check:
 
 
 CHECKS: tuple[Callable[[], Check | None], ...] = (
-    _folder, _state, _ffmpeg, _titles, _encoding, _speech, _drives, _ai)  # fmt: skip
+    _folder, _state, _ffmpeg, _titles, _encoding, _speech, _ai)  # fmt: skip
 
 
 def checks() -> Iterator[Check]:

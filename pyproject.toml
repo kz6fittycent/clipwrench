@@ -1,6 +1,6 @@
 [project]
 name = "clipwrench"
-version = "0.2.0"
+version = "0.2.1"
 description = "A terminal video editor for Linux that any AI can drive over MCP"
 requires-python = ">=3.12"
 license = "GPL-3.0-or-later"
@@ -47,6 +47,7 @@ select = ["E", "F", "I", "UP", "B", "S", "T20", "PTH", "RUF"]
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["S101", "S311", "S603", "S607", "T20"]
 "src/clipwrench/cli/**" = ["T20"]
+"store/**" = ["S603", "S607", "T20"]
 
 [tool.mypy]
 strict = true

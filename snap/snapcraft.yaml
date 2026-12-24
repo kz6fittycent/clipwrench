@@ -1,11 +1,42 @@
 name: clipwrench
 base: core26
-version: "0.2.0"
+version: "0.2.1"
+title: ClipWrench
 summary: Video editor for Linux that any AI can drive over MCP
 description: |
-  Put your footage in a folder and connect your AI. It looks, listens, cuts,
-  adds titles and music, renders, and checks its own work.
+  Put your footage in a folder, connect an AI app that speaks MCP, and say what
+  you want. The AI looks at the pictures, reads what is said, cuts, adds titles
+  and music, renders, and checks its own work. You get a finished file.
+
+  - Renders carry on when the chat ends, and pick up where they stopped.
+  - Speech is cut between whole sentences, not in the middle of one.
+  - After rendering it listens at every cut and looks at every title.
+  - Titles, dissolves, zoom, color, stabilizing, music that ducks under speech,
+    blurs that follow a license plate, HDR, chapters and thumbnails.
+  - Vertical shorts from the same footage, with captions in the picture.
+  - Export to Shotcut, Kdenlive or OpenTimelineIO.
+  - Your original files are never changed. No account, no ads, no telemetry.
+
+  You bring the AI: ClipWrench has none of its own. It has been tried with
+  Claude Code, Claude Desktop and OpenCode. Speech recognition runs on your
+  computer; your AI service does see the stills and transcripts it asks for.
+
+  To begin:
+    clipwrench            what to do next, and what the AI is doing
+    clipwrench connect    how to connect your AI app
+    clipwrench doctor     check that everything works
+
+  Footage goes in ~/Videos/ClipWrench, one folder for each video. The first time
+  it listens to speech, it asks before downloading a 581 MB speech model.
 license: GPL-3.0-or-later
+website: https://github.com/kz6fittycent/clipwrench/wiki
+source-code: https://github.com/kz6fittycent/clipwrench
+issues: https://github.com/kz6fittycent/clipwrench/issues
+contact: https://github.com/kz6fittycent/clipwrench/issues
+donation:
+  - https://ko-fi.com/kz6fittycent
+  - https://www.patreon.com/kz6fittycent
+icon: snap/local/clipwrench.png
 grade: stable
 confinement: strict
 compression: lzo

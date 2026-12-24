@@ -294,8 +294,8 @@ class ClipWrench(App[None]):
     @on(Button.Pressed, "#open")
     def action_open(self) -> None:
         name = self.chosen("projects")
-        output = media_root() / name / "output"
-        self.open(output if name and output.is_dir() else media_root() / name)
+        folder = media_root() / name.partition("/")[0]  # trip/short is an edit of trip
+        self.open(folder / "output" if name and (folder / "output").is_dir() else folder)
 
     @on(Button.Pressed, "#open-media")
     def open_media(self) -> None:

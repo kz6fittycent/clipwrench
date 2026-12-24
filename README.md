@@ -1,3 +1,5 @@
+<img src="store/icon.png" width="96" align="right" alt="">
+
 # ClipWrench
 
 **A video editor for Linux that your AI drives.** Put footage in a folder, connect an AI that speaks
@@ -6,6 +8,8 @@ adds titles and music, renders, checks its own work, and hands you a finished fi
 whole time.
 
 > **Early days.** In the Snap Store for testing, in the `candidate` channel.
+
+![The ClipWrench screen: projects, a render at work, and what the AI is doing](store/screenshots/1-work.png)
 
 ## What it does well
 
@@ -23,33 +27,62 @@ whole time.
   transcripts it asks for.
 - **Confined.** A strict snap, and the AI can only reach media inside your project folders.
 
-## Try it
+## Install
 
-You need a 64-bit PC (amd64) and Linux with `snapd`.
+You need a 64-bit PC (amd64) and Linux with [`snapd`](https://snapcraft.io/docs/installing-snapd).
 
     sudo snap install clipwrench --candidate
 
-Then run `clipwrench`. It shows you, step by step, where to put your footage and how to connect your AI, and after that
-what the AI is doing. If something seems wrong, `clipwrench doctor` says what and how to fix it.
+An NVIDIA card makes rendering faster, but isn't needed. The first time your AI listens to speech, it asks before
+downloading a 581 MB speech model.
 
-Then ask your AI: *"Edit the footage in my-video into a two minute video."*
+## Connect your AI
 
-The first time it listens to speech, it asks before downloading a 581 MB speech model.
+ClipWrench has no AI of its own: you bring one. For Claude Code, this is all:
 
-More in the [wiki](https://github.com/kz6fittycent/clipwrench/wiki): setup, other AI apps, pacing, troubleshooting.
+    claude mcp add --scope user clipwrench -- /snap/bin/clipwrench mcp
 
-## How fast it cuts
+For the others, `clipwrench connect` shows what to do. Step by step, with how to check it:
+[Connect your AI](https://github.com/kz6fittycent/clipwrench/wiki/Connect-your-AI).
 
-    clipwrench pacing relaxed     # default: whole sentences, natural pauses kept
-    clipwrench pacing brisk       # also cuts at pauses over 0.6 seconds
-    clipwrench pacing tight       # cuts at every pause, for fast jump cuts
+| App | |
+| --- | --- |
+| Claude Code, Claude Desktop, OpenCode | tried by us |
+| Codex, Gemini CLI, Cursor | instructions from their own documentation, not tried yet |
+| Anything else that starts local MCP servers | should work |
 
-This sets the default for new projects. Add a project name to change just that one, or tell your AI "cut it faster".
+![The Connect tab with the steps for Claude Code](store/screenshots/2-connect.png)
+
+## Make a video
+
+1. Put your footage in a folder of its own in `~/Videos/ClipWrench`, for example `~/Videos/ClipWrench/my-video`.
+2. Ask your AI: *"Use clipwrench to edit the footage in my-video into a two minute video."*
+3. The finished file is in `my-video/output`.
+
+## Commands
+
+| Command | What it does |
+| --- | --- |
+| `clipwrench` | The screen: how to connect, your projects, renders, and what your AI is doing |
+| `clipwrench connect [app]` | How to connect your AI app |
+| `clipwrench doctor` | Checks that everything works, and says how to fix what doesn't |
+| `clipwrench jobs` | Recent renders and other jobs; `--cancel ID` stops one |
+| `clipwrench render PROJECT` | Renders a project yourself; `--size` 4k, 1080p or vertical |
+| `clipwrench pacing [relaxed, brisk or tight]` | How readily speech is cut. `relaxed`, the default, keeps whole sentences |
+| `clipwrench serve` | For AI apps that need a web address |
+
+`clipwrench --help` lists them, and `clipwrench COMMAND --help` explains one. More in the
+[wiki](https://github.com/kz6fittycent/clipwrench/wiki/Commands).
+
+![clipwrench --help, jobs and pacing in a terminal](store/screenshots/5-commands.png)
 
 ## Help and contributing
 
 [Open an issue](https://github.com/kz6fittycent/clipwrench/issues) for bugs and ideas. For developers:
 [tools](docs/TOOLS.md), [design decisions](docs/DECISIONS.md), [security](SECURITY.md),
 [building and testing](CONTRIBUTING.md).
+
+If ClipWrench is useful to you, you can support it on [Ko-fi](https://ko-fi.com/kz6fittycent) or
+[Patreon](https://www.patreon.com/kz6fittycent).
 
 License: GPL-3.0-or-later. Bundled programs and models keep their own licenses.

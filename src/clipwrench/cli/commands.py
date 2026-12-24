@@ -12,11 +12,17 @@ from clipwrench import APP_NAME, APP_TITLE, __version__
 app = typer.Typer(
     name=APP_NAME,
     help=f"{APP_TITLE}: your AI edits your videos. Run it without a command to see the screen.",
+    epilog=f"Start with: {APP_NAME} connect. Guide: https://github.com/kz6fittycent/clipwrench/wiki",
     add_completion=False,
     pretty_exceptions_enable=False,
     context_settings={"help_option_names": ["-h", "--help"]},
 )
-Project_ = Annotated[str, typer.Argument(metavar="PROJECT", help="Name of the project's folder")]
+Project_ = Annotated[
+    str,
+    typer.Argument(
+        metavar="PROJECT", help="A folder in Videos/ClipWrench, or one of its edits: trip/short"
+    ),
+]
 
 
 @app.callback(invoke_without_command=True)
@@ -159,7 +165,7 @@ def render(
             f"There is no size '{size}'.", f"Use one of: {', '.join(get_args(Preset))}."
         )
     found = Project.open(project)
-    name = None if size == "source" else f"{found.id}-{size}.mp4"
+    name = None if size == "source" else f"{found.plain_name}-{size}.mp4"
     job_id = start_render(found, name, preset=size)  # type: ignore[arg-type]
     if not wait:
         print(job_id)
@@ -176,10 +182,14 @@ def render(
 
 @app.command()
 def pacing(
-    choice: Annotated[str, typer.Argument(metavar="[relaxed|brisk|tight]")] = "",
-    project: Annotated[str, typer.Argument(metavar="[PROJECT]")] = "",
+    choice: Annotated[
+        str, typer.Argument(metavar="[relaxed|brisk|tight]", help="Shows the setting if empty")
+    ] = "",
+    project: Annotated[
+        str, typer.Argument(metavar="[PROJECT]", help="Only this one; new projects if empty")
+    ] = "",
 ) -> None:
-    """How readily speech is cut."""
+    """Show or set how readily speech is cut."""
     from pydantic import TypeAdapter
 
     from clipwrench.core import settings
@@ -213,8 +223,8 @@ def mcp() -> None:
 
 @app.command()
 def serve(
-    host: str = "127.0.0.1",
-    port: int = 8765,
+    host: Annotated[str, typer.Option(help="Address to listen on")] = "127.0.0.1",
+    port: Annotated[int, typer.Option(help="Port to listen on")] = 8765,
     lan: Annotated[bool, typer.Option("--lan", help="Allow other machines")] = False,
 ) -> None:
     """For AI apps that need a web address."""

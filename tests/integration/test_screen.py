@@ -147,7 +147,38 @@ def test_render_command_waits_and_names_the_file(home: Path, footage: dict[str, 
     assert Path(done.stdout.strip()).is_file()
     assert "done" in run("jobs").stdout
     assert run("render", "Trip", "--size", "8k").returncode == 1
+    project.add_edit("short", (360, 640), copy=True)
+    done = run("render", "Trip/short", "--size", "1080p")
+    assert done.returncode == 0, done.stderr
+    assert Path(done.stdout.strip()) == project.output / "Trip-short-1080p.mp4"
 
 
 def test_words() -> None:
     assert clean("a\x1b[31m\nb") == "a [31m b"
+
+
+async def test_open_folder_works_for_an_edit_of_a_folder(
+    home: Path, footage: dict[str, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = Project.create("Trip")
+    shutil.copy(next(iter(footage.values())), project.folder / "clip.mp4")
+    project.scan()
+    project.add_edit("short", (1080, 1920), copy=False)
+    opened: list[Path] = []
+    monkeypatch.setattr("clipwrench.tui.app.open_folder", lambda f: opened.append(f) or True)
+    app = ClipWrench()
+    async with app.run_test(size=(100, 32)) as pilot:
+        await pilot.press("w")
+        table = app.query_one("#projects", DataTable)
+        for _ in range(50):
+            if table.row_count == 2:
+                break
+            await anyio.sleep(0.1)
+        table.move_cursor(row=1)
+        assert app.chosen("projects") == "Trip/short"
+        await pilot.press("o")
+        for _ in range(50):
+            if opened:
+                break
+            await anyio.sleep(0.1)
+    assert [f.is_dir() and f.is_relative_to(project.folder) for f in opened] == [True]
