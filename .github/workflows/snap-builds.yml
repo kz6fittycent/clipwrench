@@ -1,0 +1,239 @@
+name: 🧪 Snap Builds
+
+# One run per push: build (and whatever else must pass), and on a push to
+# main with a new version, upload that same .snap to candidate and open a
+# call-for-testing issue. Nothing is built twice.
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+permissions:
+  contents: read
+
+env:
+  SNAP_NAME: clipwrench
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    outputs:
+      snap: ${{ steps.build.outputs.snap }}
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v7
+
+      - name: Build Snap
+        uses: snapcore/action-build@v1
+        id: build
+        with:
+          snapcraft-args: pack
+
+      # The .snap for installing by hand (`sudo snap install --dangerous`):
+      # download it from the run's Summary page. Nothing goes to the store here.
+      - name: Upload Snap
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ steps.build.outputs.snap }}
+          path: ${{ steps.build.outputs.snap }}
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Snapcraft Review
+        uses: diddlesnaps/snapcraft-review-action@v1
+        with:
+          snap: ${{ steps.build.outputs.snap }}
+          isClassic: 'false'
+
+      # The build itself, installed: does it start and do what it needs to?
+      - name: Install it and run its own check
+        env:
+          SNAP: ${{ steps.build.outputs.snap }}
+        run: |
+          sudo snap install --dangerous "$SNAP"
+          clipwrench --version
+          clipwrench doctor
+
+  # Only a new version is released: a push to main that didn't change the
+  # version is built and checked but not uploaded.
+  gate:
+    needs: [build]
+    if: vars.CLIPWRENCH_STORE_PUBLISH == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    outputs:
+      publish: ${{ steps.check.outputs.publish }}
+    steps:
+      - name: Checkout pyproject.toml of the built commit
+        uses: actions/checkout@v7
+        with:
+          sparse-checkout: pyproject.toml
+          sparse-checkout-cone-mode: false
+
+      - name: Is this version already in the store?
+        id: check
+        run: |
+          version="$(grep -m1 -oP '^version = "\K[^"]+' pyproject.toml)"
+          # Every version on any channel. The store answers 404 for a name that
+          # was never published. Any other failure fails the job: better no
+          # release than a duplicate.
+          status="$(curl -sS --retry 5 --retry-all-errors -o info.json -w '%{http_code}' \
+            -H 'Snap-Device-Series: 16' "https://api.snapcraft.io/v2/snaps/info/${SNAP_NAME}?fields=version")"
+          case "$status" in
+            200) published="$(jq -r '."channel-map"[].version' info.json | sort -u)" ;;
+            404) published="" ;;
+            *) echo "::error::The store answered ${status}"; exit 1 ;;
+          esac
+          echo "Store versions:"; echo "${published:-(none)}"
+          # Only a version NEWER than everything in the store goes out, so an
+          # older commit's build never replaces a newer candidate.
+          newest="$(sed 's/+.*//' <<< "$published" | sort -V | tail -n1)"
+          # And only from the tip of main: a late run for an older push skips.
+          tip="$(git ls-remote origin refs/heads/main | cut -f1)"
+          if [[ "$tip" != "${{ github.sha }}" ]]; then
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::This commit is no longer the tip of main (${tip:0:7}); not uploading."
+          elif [[ -n "$newest" && "$(printf '%s\n%s\n' "$newest" "$version" | sort -V | tail -n1)" != "$version" ]] \
+               || [[ "$version" == "$newest" ]]; then
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Version ${version} is not newer than the store's ${newest}; not uploading. Raise the version in pyproject.toml to release."
+          else
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+            echo "Version ${version} is new; publishing to candidate."
+          fi
+
+  publish-candidate:
+    needs: [build, gate]
+    if: needs.gate.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      revision: ${{ steps.upload.outputs.revision }}
+    steps:
+      - name: Checkout the built commit
+        uses: actions/checkout@v7
+
+      - name: Determine the app version
+        id: version
+        run: |
+          version="$(grep -m1 -oP '^version = "\K[^"]+' pyproject.toml)"
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+
+      - name: Download the tested snap
+        uses: actions/download-artifact@v8
+        with:
+          name: ${{ needs.build.outputs.snap }}
+
+      - name: Install Snapcraft
+        run: sudo snap install snapcraft --classic
+
+      - name: Upload to the candidate channel
+        id: upload
+        env:
+          SNAPCRAFT_STORE_CREDENTIALS: ${{ secrets.SNAPCRAFT_STORE_CREDENTIALS }}
+        run: |
+          # Not "latest/candidate": a `snapcraft export-login` macaroon's
+          # channel grant is the bare risk levels (stable/candidate/beta/
+          # edge), not track-qualified, so the store rejects the
+          # track-prefixed form here with invalid-channel-permission even
+          # though it's the same channel as far as snapd itself is
+          # concerned.
+          output="$(snapcraft upload "${{ needs.build.outputs.snap }}" --release=candidate)"
+          echo "$output"
+
+          revision="$(grep -Po 'Revision \K[0-9]+' <<< "$output")"
+          if [[ -z "$revision" ]]; then
+            echo "Could not parse a revision number out of 'snapcraft upload' output."
+            exit 1
+          fi
+          echo "revision=${revision}" >> "$GITHUB_OUTPUT"
+
+  open-issue:
+    needs: publish-candidate
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    outputs:
+      issue-number: ${{ steps.create.outputs.issue-number }}
+    steps:
+      - name: Ensure the call-for-testing label exists
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh label create "call-for-testing" \
+            --repo "${{ github.repository }}" \
+            --color "FBCA04" \
+            --description "Automated candidate build ready for testing" \
+            2>/dev/null || true
+
+      - name: Create the call for testing issue
+        id: create
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ needs.publish-candidate.outputs.version }}
+          REVISION: ${{ needs.publish-candidate.outputs.revision }}
+        run: |
+          # The "/promote <revision>[,<revision>...] stable [done]" syntax
+          # here is what promote-to-stable.yml parses back out of the
+          # triggering comment (not this issue body) - keep it in sync
+          # with the pattern that workflow matches if this changes.
+          #
+          # Deliberately "stable", not "latest/stable" like snapcrafters'
+          # own call-for-testing issues use: a `snapcraft export-login`
+          # macaroon's channel grant is the bare risk levels, and the
+          # track-qualified form gets rejected with
+          # invalid-channel-permission (hit this for real with this exact
+          # store credential - see the "Upload to the candidate channel"
+          # step above).
+          body=$(cat <<EOF
+          A new candidate build of ClipWrench is ready for testing.
+
+          **Version:** ${VERSION}
+          **Revision:** ${REVISION}
+          **Channel:** \`latest/candidate\`
+
+          ## How to test
+
+          1. Install or refresh to this build:
+
+             \`\`\`
+             sudo snap install ${SNAP_NAME} --channel latest/candidate
+             # or, if already installed:
+             sudo snap refresh ${SNAP_NAME} --channel latest/candidate
+             \`\`\`
+
+          2. Run \`${SNAP_NAME} doctor\`, then \`${SNAP_NAME}\`, connect your AI and let it edit something short.
+
+          ## How to release it
+
+          Once you're satisfied this revision is good, promote it to stable by commenting:
+
+          \`\`\`
+          /promote <revision>[,<revision>...] stable [done]
+          \`\`\`
+
+          - \`<revision>\` - the revision number(s) to release (comma-separated for more than one)
+          - \`stable\` - required as shown; this command only ever promotes to \`stable\`
+          - \`done\` (optional) - also closes this issue once released; leave it off to release and keep the issue open for further testing
+
+          For this revision, that's:
+
+          \`\`\`
+          /promote ${REVISION} stable done
+          \`\`\`
+
+          That runs \`promote-to-stable.yml\`, which releases it.
+
+          ---
+          _Opened automatically after a successful build on \`main\`._
+          EOF
+          )
+
+          url=$(gh issue create \
+            --repo "${{ github.repository }}" \
+            --title "Call for testing: v${VERSION} (revision ${REVISION})" \
+            --label "call-for-testing" \
+            --body "$body")
+          echo "issue-number=$(basename "$url")" >> "$GITHUB_OUTPUT"

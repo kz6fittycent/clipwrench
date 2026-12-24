@@ -21,14 +21,3 @@ jobs:
       # No GPU here, so this also proves the CPU fallback.
       - run: uv run pytest -n auto --dist worksteal
       - run: tests/conformance.sh
-  snap:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: snapcore/action-build@v1
-        id: build
-      - uses: actions/upload-artifact@v7
-        with:
-          name: snap
-          path: ${{ steps.build.outputs.snap }}
-          retention-days: 7

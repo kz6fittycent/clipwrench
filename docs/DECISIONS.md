@@ -69,3 +69,7 @@
   shouldn't. Apps we have not run ourselves are marked so on screen.
 - **2026-12-23, the `desktop` interface** is there for one thing: asking the desktop's portal to open a folder. jeepney (MIT,
   pure Python) sends that message.
+- **2026-12-23, releases go to `candidate` first**, by the same workflows as XBTune. A push to main with a new version is
+  built, installed, checked with `clipwrench doctor`, uploaded to candidate, and announced in a call-for-testing issue.
+  The owner's `/promote <revision> stable done` comment there releases it. A weekly check rebuilds the released version
+  when Ubuntu fixes something inside it. No automatic screenshots: there is no terminal to photograph.

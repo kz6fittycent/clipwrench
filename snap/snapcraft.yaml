@@ -1,12 +1,12 @@
 name: clipwrench
 base: core26
-version: "0.0.1"
+version: "0.1.0"
 summary: Video editor for Linux that any AI can drive over MCP
 description: |
   Put your footage in a folder and connect your AI. It looks, listens, cuts,
   adds titles and music, renders, and checks its own work.
 license: GPL-3.0-or-later
-grade: devel
+grade: stable
 confinement: strict
 compression: lzo
 

@@ -8,6 +8,7 @@ from pathlib import Path
 
 import anyio
 
+from clipwrench import __version__
 from clipwrench.mcp.app import GUIDE
 from clipwrench.mcp.server import server
 from tests.docs import tools_page
@@ -64,3 +65,11 @@ def test_schemas_are_plain_json() -> None:
     for tool in TOOLS:
         json.dumps(tool.input_schema)
         assert tool.input_schema["type"] == "object"
+
+
+def test_one_version_everywhere() -> None:
+    """The store workflows read it from pyproject.toml."""
+    root = Path(__file__).parents[2]
+    project = re.search(r'^version = "(.+)"', (root / "pyproject.toml").read_text(), re.M)
+    snap = re.search(r'^version: "(.+)"', (root / "snap/snapcraft.yaml").read_text(), re.M)
+    assert project and snap and project[1] == snap[1] == __version__
