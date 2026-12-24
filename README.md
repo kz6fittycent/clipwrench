@@ -27,6 +27,10 @@ whole time.
   transcripts it asks for.
 - **Confined.** A strict snap, and the AI can only reach media inside your project folders.
 
+![A wide shot, and the vertical Short made from it, with captions](store/screenshots/3-short.png)
+
+![An overview of an 11 minute video, as the AI sees it](store/screenshots/4-overview.png)
+
 ## Install
 
 You need a 64-bit PC (amd64) and Linux with [`snapd`](https://snapcraft.io/docs/installing-snapd).
